@@ -32,3 +32,6 @@ Package.resolved
 *.qcow2
 rootfs/
 objects/
+
+# Xcode 工程由 xcodegen 从 project.yml 生成，是派生物
+apps/apple/*.xcodeproj

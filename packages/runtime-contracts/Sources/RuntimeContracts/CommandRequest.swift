@@ -70,7 +70,7 @@ public struct EnvironmentSnapshot: Hashable, Sendable, Codable {
 
     /// 只覆盖明文变量与 slot 名，因此可安全写入轨迹。
     public func digest() throws -> ContentDigest {
-        var encoder = JSONEncoder()
+        let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let payload = DigestPayload(
             variables: variables,

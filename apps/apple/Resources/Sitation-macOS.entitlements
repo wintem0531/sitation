@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- App Sandbox 与 security-scoped bookmark 是 system-architecture.md §7.3 的前提：
+	     VM 不直接获得整个用户目录，host 按 mount grant 暴露最小目录。 -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+	<key>com.apple.security.files.bookmarks.app-scope</key>
+	<true/>
+	<!-- 模型调用与包组获取需要出网；Linux runtime 自身的网络策略另由 NetworkPolicy 控制。 -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<!-- Virtualization.framework 需要此项。RuntimeMacVZ 尚未实现，
+	     但入口清单先声明，避免接入时才发现签名配置缺失。 -->
+	<key>com.apple.security.virtualization</key>
+	<true/>
+</dict>
+</plist>

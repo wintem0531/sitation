@@ -14,7 +14,7 @@ public struct TypedID<Scope>: Hashable, Sendable, Codable, CustomStringConvertib
     }
 
     /// 生成新标识符。可排序性由 `ULIDFactory` 保证，便于事件按 ID 天然有序。
-    public static func generate(now: Date = Date(), random: RandomNumberGenerator? = nil) -> Self {
+    public static func generate(now: Date = Date(), random: (any RandomNumberGenerator)? = nil) -> Self {
         var generator = random ?? SystemRandomNumberGenerator()
         return Self(rawValue: ULIDFactory.make(now: now, using: &generator))
     }

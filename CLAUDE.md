@@ -11,7 +11,15 @@ swift build        # 构建全部 target
 swift test         # 契约测试 + 单元测试
 ```
 
-尚无 Xcode App target（`apps/` 未建），因此还跑不起 UI；`RuntimeMacVZ` 与 `RuntimeIOSISH` 目前是占位实现，真实 runtime 未接入。
+Apple App target 由 xcodegen 从 `apps/apple/project.yml` 生成。`.xcodeproj` 是派生物且不入版本控制，**改工程配置一律改清单**，手工改 `.xcodeproj` 会在下次生成时丢失：
+
+```bash
+cd apps/apple && xcodegen generate
+xcodebuild -project apps/apple/Sitation.xcodeproj -scheme "Sitation (macOS)" \
+  -destination 'platform=macOS' build CODE_SIGNING_ALLOWED=NO
+```
+
+`RuntimeMacVZ` 与 `RuntimeIOSISH` 目前是占位实现，真实 runtime 未接入。App 当前装配的是 `RuntimeFake`，界面只到「boot 后展示协商出的 capability」这一步——它验证的是上层确实只通过 capability 了解运行时，不是 UI 已完成。
 
 SPM 会对 `tests/` 下的非默认测试布局发出 `Source files for target ... should be located under 'Tests/...'` 警告。`Package.swift` 已显式声明 `path:`，该警告是无害噪音，不要为消除它而改动目录结构。
 
@@ -32,12 +40,20 @@ runtimes/          平台 adapter，只允许依赖 runtime-contracts
   fake/            纯内存 InMemoryRuntime，契约测试的默认被测对象
   macos-vz/        Virtualization.framework（占位）
   ios-ish/         iSH ARM64 fork（占位）
+apps/apple/        Apple 客户端，project.yml 为工程配置的唯一真相源
+  Sources/App      入口与依赖装配（AppEnvironment）
+  Sources/Features 界面
+  Resources/       两端 entitlements
 tests/
   contract/        对任意 RuntimePort 实现运行的可复用套件
   unit/            领域层单测
 ```
 
 新增 runtime 实现时**不要另写一套断言**：`tests/contract/RuntimeContractTests/RuntimePortContract.swift` 是可复用套件，只需新增一个入口把 factory 交给它。需要为 fake 预置输出的能力放在测试侧的 `InMemoryRuntimeScriptable` 协议里，不得写进 `RuntimePort` 本体——契约不能被测试便利性污染。
+
+App 层同样受端口边界约束：视图只持有 `AppEnvironment`，不自行构造 runtime/store，也拿不到 `RuntimePort` 本体——要判断"能不能开 PTY"应问 capability，而不是拿端口去试。macOS 与 iOS 共用同一批源文件，平台差异只允许出现在场景容器与 settings 层；`SitationApp` 里现有的两处 `#if os(macOS)` 是菜单与工具栏样式，属于这一类。视图内的宽窄分流应依据 SwiftUI 尺寸类别，**不要用 `#if os(iOS)`**——那会把 iPad 误当手机处理。
+
+`AppEnvironment.development()` 装配 `RuntimeFake` 是过渡状态。接入真实 runtime 后此工厂应改为按 capability 探测选择实现，而不是换成 `#if os(...)` 分支——后者等于把设备判断重新写回上层。
 
 ## 项目是什么
 
