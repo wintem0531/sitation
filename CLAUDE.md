@@ -21,6 +21,16 @@ xcodebuild -project apps/apple/Sitation.xcodeproj -scheme "Sitation (macOS)" \
 
 `RuntimeMacVZ` 与 `RuntimeIOSISH` 目前是占位实现，真实 runtime 未接入。App 当前装配的是 `RuntimeFake`。
 
+Agent loop 骨架已落地（`packages/agent-core/`，设计见 `docs/adr/0002-agent-loop-and-extensibility.md`），可离线跑通完整一支。三条纪律在改动 loop 时必须保持：
+
+- **`EventJournal` 是事件写入的唯一出口**，顺序固定为 脱敏 → 存对象拿 digest → append 事件。不要在别处直接 `EventStore.append`——"payload 只放 digest、明文先经 `SecretRedactor`"这两条不变式只要有第二条写入路径就会被绕过。
+- **`LoopState` 是 projection**，由 `rebuild(from:)` 从事件流导出。loop 不持有 phase；若在 loop 里再存一份内存状态，两者必然漂移，且 iOS 被系统终止后无法恢复。
+- **权限判定严格位于 `tool.invoke` 之前**。被拒时不发 `toolCallStarted`，因此事件流本身即可证明 handler 没被调用过。
+
+事件 ID 用 `TypedID.generate(after:)` 的单调形式，不要退回 `generate()`：普通 ULID 只保证毫秒级有序，而一次工具往返的十余条事件通常同毫秒，随机位会打乱顺序，"`toolCallStarted` 有而收尾无即为悬挂"这条判据随之失效。
+
+`DefaultPermissionGate` 拒绝一切，这是刻意的失败方向选择，授权 UI 接入前不要改成放行。App 层尚未装配 loop——`AppEnvironment` 目前只有 runtime 与 capability。
+
 界面已推进到「聊天 / 项目」双入口 + 项目三栏布局（`RootView.swift`），但**它是 Presentation 层基线，不是接好的功能**：项目、消息、执行步骤全部来自视图内的 `ProjectPreview` / `ChatPreview` 预览常量，详情栏的文件变更、运行环境、同步三块是显式标注状态的 `PlaceholderSection`。这些占位文案刻意不伪装成可用功能，替换数据源时不要保留占位而只改文案。验收记录见 `design-qa.md`（引用的截图在未入库的 `docs/design-qa/`）。
 
 `RuntimeStatusView.swift` 是上一版界面的遗留，当前无任何视图引用。它示范了「只经 capability 与 `RuntimeInfo` 读取运行时状态」的正确形状，接运行环境面板时应回收这段逻辑，而不是另写一份。
@@ -37,7 +47,7 @@ packages/          可共享层，与平台无关
   runtime-contracts/  四大端口契约 + CommandRequest/Event/Capabilities
   domain/          Session、ExecutionEvent、EnvironmentClosure、ReplayLevel
   persistence/     EventStore
-  agent-core/      Agent loop 编排
+  agent-core/      Agent loop、工具、Skill、上下文预算、Provider 契约
   sync-cloudkit/   CloudKit 复制通道
   design-system/   设计令牌
 runtimes/          平台 adapter，只允许依赖 runtime-contracts

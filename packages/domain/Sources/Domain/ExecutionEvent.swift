@@ -37,6 +37,11 @@ public struct ExecutionEvent: Hashable, Sendable, Codable, Identifiable {
         case permissionGranted(stepID: StepID, grantDigest: ContentDigest)
         case permissionDenied(stepID: StepID, reason: String)
         case toolCallStarted(stepID: StepID)
+        /// 工具层收尾。缺了这两个，"`toolCallStarted` 有而收尾无即为悬挂 step"
+        /// 这条恢复判据就无法只靠事件流成立，只能依赖内存状态——而 step boundary
+        /// 协议要求 macOS 与 iOS 共用同一套崩溃恢复。
+        case toolCallCompleted(stepID: StepID, resultObject: ContentDigest)
+        case toolCallFailed(stepID: StepID, reason: String)
         case commandStarted(stepID: StepID, commandID: CommandID, manifestDigest: ContentDigest)
         case stdoutChunk(commandID: CommandID, chunkObject: ContentDigest, byteRange: ByteRange)
         case stderrChunk(commandID: CommandID, chunkObject: ContentDigest, byteRange: ByteRange)
@@ -44,6 +49,13 @@ public struct ExecutionEvent: Hashable, Sendable, Codable, Identifiable {
         case fileConflictDetected(path: GuestPath, localDigest: ContentDigest, remoteDigest: ContentDigest)
         case commandExited(commandID: CommandID, outcome: CommandOutcome)
         case checkpointCreated(checkpointID: CheckpointID, treeDigest: ContentDigest)
+        /// 上下文压缩只追加、不改写旧事件，与"修正靠新事件表达"一致：
+        /// summary 是新对象，被压缩的那段事件仍原样留在流里可供审计。
+        case contextCompacted(throughEventID: EventID, summaryObject: ContentDigest)
+        /// compact 后仍超限。必须显式成事件，不允许静默丢消息。
+        case contextBudgetExceeded(requiredTokens: Int, limitTokens: Int)
+        /// provider 降级不静默：UI 需要能看见换了模型。
+        case providerFallback(from: String, to: String, reason: String)
         case runPaused(reason: String)
         case runResumed(fromCheckpoint: CheckpointID?)
         case runCompleted

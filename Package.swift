@@ -93,6 +93,12 @@ let package = Package(
             path: "tests/unit/DomainTests",
             swiftSettings: .strict
         ),
+        .testTarget(
+            name: "AgentCoreTests",
+            dependencies: ["AgentCore", "RuntimeFake", "Persistence", "Domain", "SitationFoundation"],
+            path: "tests/unit/AgentCoreTests",
+            swiftSettings: .strict
+        ),
     ]
 )
 

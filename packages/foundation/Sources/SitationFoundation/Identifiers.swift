@@ -13,10 +13,21 @@ public struct TypedID<Scope>: Hashable, Sendable, Codable, CustomStringConvertib
         self.rawValue = rawValue
     }
 
-    /// 生成新标识符。可排序性由 `ULIDFactory` 保证，便于事件按 ID 天然有序。
+    /// 生成新标识符。ULID 使其按**毫秒**可排序；同毫秒内的先后顺序不作保证。
     public static func generate(now: Date = Date(), random: (any RandomNumberGenerator)? = nil) -> Self {
         var generator = random ?? SystemRandomNumberGenerator()
         return Self(rawValue: ULIDFactory.make(now: now, using: &generator))
+    }
+
+    /// 生成严格大于 `previous` 的标识符，用于"排序结果必须等于产生顺序"的场合
+    /// （事件日志）。同毫秒内连发的事件靠此保持有序，见 `ULIDFactory.makeMonotonic`。
+    public static func generate(
+        after previous: Self?,
+        now: Date = Date(),
+        random: (any RandomNumberGenerator)? = nil
+    ) -> Self {
+        var generator = random ?? SystemRandomNumberGenerator()
+        return Self(rawValue: ULIDFactory.makeMonotonic(previous: previous?.rawValue, now: now, using: &generator))
     }
 
     public var description: String { rawValue }
