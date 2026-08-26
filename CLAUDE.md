@@ -4,11 +4,40 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 仓库当前状态
 
-**本仓库处于规划阶段，尚无代码。** 没有 `package.json`、`Package.swift`、`pyproject.toml` 或任何构建系统。
+契约骨架已落地。构建系统为 Swift Package Manager（`Package.swift`，`swift-tools-version: 6.2`），全 target 统一 Swift 6 语言模式 + `ExistentialAny`（见 `Package.swift` 末尾的 `[SwiftSetting].strict`）。
 
-因此**没有 build / lint / test 命令**。不要凭猜测创建构建配置，也不要提前创建空目录骨架——等运行时与语言选型定案后再初始化实际工程。
+```bash
+swift build        # 构建全部 target
+swift test         # 契约测试 + 单元测试
+```
+
+尚无 Xcode App target（`apps/` 未建），因此还跑不起 UI；`RuntimeMacVZ` 与 `RuntimeIOSISH` 目前是占位实现，真实 runtime 未接入。
+
+SPM 会对 `tests/` 下的非默认测试布局发出 `Source files for target ... should be located under 'Tests/...'` 警告。`Package.swift` 已显式声明 `path:`，该警告是无害噪音，不要为消除它而改动目录结构。
 
 设计文档保留在本地 `docs/`（未纳入版本控制）。若该目录存在，改动任何设计前先通读，其中 `docs/adr/` 下的 ADR 为权威已决内容，优先级高于其他文档中的开放表述。
+
+## 目录布局
+
+```text
+packages/          可共享层，与平台无关
+  foundation/      标识符、ContentDigest、GuestPath、SecretSlot/Redactor、ULID
+  runtime-contracts/  四大端口契约 + CommandRequest/Event/Capabilities
+  domain/          Session、ExecutionEvent、EnvironmentClosure、ReplayLevel
+  persistence/     EventStore
+  agent-core/      Agent loop 编排
+  sync-cloudkit/   CloudKit 复制通道
+  design-system/   设计令牌
+runtimes/          平台 adapter，只允许依赖 runtime-contracts
+  fake/            纯内存 InMemoryRuntime，契约测试的默认被测对象
+  macos-vz/        Virtualization.framework（占位）
+  ios-ish/         iSH ARM64 fork（占位）
+tests/
+  contract/        对任意 RuntimePort 实现运行的可复用套件
+  unit/            领域层单测
+```
+
+新增 runtime 实现时**不要另写一套断言**：`tests/contract/RuntimeContractTests/RuntimePortContract.swift` 是可复用套件，只需新增一个入口把 factory 交给它。需要为 fake 预置输出的能力放在测试侧的 `InMemoryRuntimeScriptable` 协议里，不得写进 `RuntimePort` 本体——契约不能被测试便利性污染。
 
 ## 项目是什么
 
