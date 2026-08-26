@@ -1,0 +1,34 @@
+# 设计文档保留在本地，不公开
+docs/
+
+# Claude Code 本地配置
+.claude/settings.local.json
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+*.xcscmblueprint
+xcuserdata/
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# 运行时缓存与镜像，永不入库
+*.img
+*.qcow2
+rootfs/
+objects/
