@@ -6,7 +6,16 @@
 
 ## 状态
 
-**规划阶段，尚无代码。** 当前正在冻结产品目标、跨平台契约和同步边界，之后再进入实现。
+**契约骨架已落地，真实 runtime 未接入。** 已冻结的部分：四大端口契约（`RuntimePort`、`FilesystemPort`、`HostCapabilityPort`、`ArtifactStore`）、L0–L4 同步模型的领域类型、可对任意 `RuntimePort` 实现运行的契约测试套件，以及 macOS 界面基线。
+
+当前装配的是纯内存 `RuntimeFake`；`RuntimeMacVZ` 与 `RuntimeIOSISH` 是占位实现。界面为可评审的 Presentation 层，数据仍是本地预览值，等持久化层与 Agent Core 提供 projection 后替换。
+
+```bash
+swift build        # 构建全部 target
+swift test         # 契约测试 + 单元测试
+```
+
+Apple App target 由 xcodegen 从 `apps/apple/project.yml` 生成，`.xcodeproj` 不入版本控制。
 
 ## 设计取向
 

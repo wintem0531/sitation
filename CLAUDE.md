@@ -19,7 +19,11 @@ xcodebuild -project apps/apple/Sitation.xcodeproj -scheme "Sitation (macOS)" \
   -destination 'platform=macOS' build CODE_SIGNING_ALLOWED=NO
 ```
 
-`RuntimeMacVZ` 与 `RuntimeIOSISH` 目前是占位实现，真实 runtime 未接入。App 当前装配的是 `RuntimeFake`，界面只到「boot 后展示协商出的 capability」这一步——它验证的是上层确实只通过 capability 了解运行时，不是 UI 已完成。
+`RuntimeMacVZ` 与 `RuntimeIOSISH` 目前是占位实现，真实 runtime 未接入。App 当前装配的是 `RuntimeFake`。
+
+界面已推进到「聊天 / 项目」双入口 + 项目三栏布局（`RootView.swift`），但**它是 Presentation 层基线，不是接好的功能**：项目、消息、执行步骤全部来自视图内的 `ProjectPreview` / `ChatPreview` 预览常量，详情栏的文件变更、运行环境、同步三块是显式标注状态的 `PlaceholderSection`。这些占位文案刻意不伪装成可用功能，替换数据源时不要保留占位而只改文案。验收记录见 `design-qa.md`（引用的截图在未入库的 `docs/design-qa/`）。
+
+`RuntimeStatusView.swift` 是上一版界面的遗留，当前无任何视图引用。它示范了「只经 capability 与 `RuntimeInfo` 读取运行时状态」的正确形状，接运行环境面板时应回收这段逻辑，而不是另写一份。
 
 SPM 会对 `tests/` 下的非默认测试布局发出 `Source files for target ... should be located under 'Tests/...'` 警告。`Package.swift` 已显式声明 `path:`，该警告是无害噪音，不要为消除它而改动目录结构。
 
