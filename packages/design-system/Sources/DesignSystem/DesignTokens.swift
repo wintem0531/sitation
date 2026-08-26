@@ -24,7 +24,7 @@ public enum CornerRadius {
 public enum SemanticColor {
     public static let primaryText = Color.primary
     public static let secondaryText = Color.secondary
-    public static let separator = Color.gray.opacity(0.3)
+    public static let separator = Color.gray.opacity(0.24)
 
     /// 运行状态色。含义与 `Run.State` 对应，避免各视图自行取色。
     public static func runState(_ isRunning: Bool, failed: Bool) -> Color {
@@ -35,8 +35,8 @@ public enum SemanticColor {
 
 public enum Typography {
     public static let sessionTitle = Font.headline
-    public static let messageBody = Font.body
+    public static let messageBody = Font.system(size: 14)
     /// 终端与日志使用等宽，且不随正文字号缩放规则改变对齐。
-    public static let terminalOutput = Font.system(.callout, design: .monospaced)
-    public static let metadata = Font.caption
+    public static let terminalOutput = Font.system(size: 11, design: .monospaced)
+    public static let metadata = Font.system(size: 10)
 }

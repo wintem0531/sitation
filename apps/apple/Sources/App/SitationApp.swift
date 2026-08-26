@@ -16,6 +16,7 @@ struct SitationApp: App {
         WindowGroup {
             RootView()
                 .environment(environment)
+                .frame(minWidth: 1180, minHeight: 720)
         }
         #if os(macOS)
         // macOS 优先多窗口与键盘；标题栏留给会话名，不占用内容区。
@@ -33,7 +34,7 @@ struct SitationApp: App {
 struct SitationCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("新建会话") {}
+            Button("新建项目") {}
                 .keyboardShortcut("n", modifiers: .command)
         }
     }
