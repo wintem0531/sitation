@@ -18,6 +18,22 @@ public protocol EventStore: Sendable {
     func projection(forSession sessionID: SessionID) async throws -> SessionProjection
 }
 
+/// 可观察的事件仓储。
+///
+/// 与 `EventStore` 分开而不是并进去：append/读取是每个实现都必须有的，而"能不能推送
+/// 变更"取决于实现（进程内可以直接广播，未来的 SQLite 版要靠 hook 或 WAL 通知）。
+/// 合成一个协议会逼着某些实现返回一条永不产出的空流——那比不声明支持更糟，UI 会一直等。
+///
+/// UI 据此增量刷新而不是轮询。产出的是**批**而非单条：`append` 以批为单位，
+/// 拆成单条会让"这一批同时生效"这层信息丢失，UI 可能在半个批次上渲染出中间状态。
+///
+/// 声明为 `async` 是为了让 actor 实现能直接满足它：订阅要往实现的内部状态里登记一个
+/// 观察者，那是被隔离的可变状态，非 async 的要求会逼实现把注册推进一个 detached task，
+/// 于是"订阅已生效"变成不确定的——调用方无法再靠先订阅后读取来保证不漏事件。
+public protocol EventStoreObserving: EventStore {
+    func changes() async -> AsyncStream<[ExecutionEvent]>
+}
+
 public struct AppendResult: Hashable, Sendable {
     public let appendedEventIDs: [EventID]
     /// 因 eventID 已存在而被忽略的事件，用于诊断同步幂等性。

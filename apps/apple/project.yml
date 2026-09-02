@@ -33,6 +33,8 @@ targetTemplates:
       - package: Sitation
         product: Persistence
       - package: Sitation
+        product: AgentCore
+      - package: Sitation
         product: DesignSystem
       # RuntimeFake 是开发期装配：真实 runtime 未接入前，UI 需要一个能真正完成
       # boot -> capability 协商的实现，否则无法验证"据 capability 选路"这条链路。

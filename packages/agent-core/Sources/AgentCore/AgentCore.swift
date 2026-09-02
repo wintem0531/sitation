@@ -80,13 +80,18 @@ public struct AgentCore: Sendable {
     /// `systemPrompt` 由调用方给出，skill 只以 `summaryLine` 追加——渐进披露：
     /// 常驻部分只有 name 与 description，正文等模型明确要用时再经
     /// `SkillCatalog.body(of:)` 取。装很多 skill 也不会撑爆上下文。
+    ///
+    /// `registry` 默认为内置工具集。传 `ToolRegistry(tools: [])` 可装配一支不带工具的
+    /// loop——纯聊天用。这不是"禁用工具"的开关，而是不把工具声明发出去：只靠 prompt 说
+    /// "别用工具"是劝告而非约束，模型仍可能提议，随后被 gate 拒掉并停在可恢复位置。
     public func makeLoop(
         provider: any ModelProvider,
         journal: EventJournal,
         gate: any PermissionGate,
         context: ToolContext,
         systemPrompt: String,
-        skills: [Skill] = []
+        skills: [Skill] = [],
+        registry: ToolRegistry? = nil
     ) -> AgentLoop {
         var prompt = systemPrompt
         if !skills.isEmpty {
@@ -95,7 +100,7 @@ public struct AgentCore: Sendable {
         }
         return AgentLoop(
             provider: provider,
-            registry: builtinTools(journal: journal),
+            registry: registry ?? builtinTools(journal: journal),
             journal: journal,
             gate: gate,
             context: context,

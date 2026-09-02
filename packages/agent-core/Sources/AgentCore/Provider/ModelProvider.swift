@@ -24,12 +24,27 @@ public struct ModelRequest: Sendable {
 public struct ModelMessage: Hashable, Sendable {
     public let role: TranscriptEntry.Role
     public let text: String
+    /// 仅 tool 角色有值，用于把结果配回提议它的那次调用。
     public let stepID: StepID?
+    /// 仅 assistant 角色有值：本轮提议了哪些工具调用。
+    ///
+    /// 必须留在消息里，而不是只由 loop 内部临时持有。多数 provider 的 wire format
+    /// 要求工具结果显式引用提议它的那次调用（Anthropic 的 `tool_result.tool_use_id`、
+    /// OpenAI 的 `tool_call_id`），若 transcript 只记"assistant 说了什么"和"tool 返回了
+    /// 什么"，provider 就无法重建这条引用关系，只能靠调用顺序猜——而顺序在有并行调用或
+    /// 中途中断时并不可靠。
+    public let toolCalls: [ToolCall]
 
-    public init(role: TranscriptEntry.Role, text: String, stepID: StepID? = nil) {
+    public init(
+        role: TranscriptEntry.Role,
+        text: String,
+        stepID: StepID? = nil,
+        toolCalls: [ToolCall] = []
+    ) {
         self.role = role
         self.text = text
         self.stepID = stepID
+        self.toolCalls = toolCalls
     }
 }
 

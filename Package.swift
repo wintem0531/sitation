@@ -38,7 +38,8 @@ let package = Package(
         ),
         .target(
             name: "Persistence",
-            dependencies: ["SitationFoundation", "Domain"],
+            // ArtifactStore 契约在 RuntimeContracts，过渡期的内容寻址实现需要它。
+            dependencies: ["SitationFoundation", "Domain", "RuntimeContracts"],
             path: "packages/persistence/Sources/Persistence",
             swiftSettings: .strict
         ),

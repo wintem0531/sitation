@@ -43,8 +43,14 @@ public struct AgentLoop: Sendable {
     }
 
     /// 跑一整支，直到模型收尾或停在可恢复位置。返回终态 projection。
+    ///
+    /// `priorMessages` 是同一会话中此前已解析好的消息。之所以由调用方传入而不是由 loop
+    /// 自己从 `journal` 重建：transcript 里的条目只有 digest 与角色，无法还原 assistant
+    /// 那一轮提议过哪些工具调用（`ModelMessage.toolCalls`），据它重建会产出引用不上
+    /// tool_use 的 tool_result。恢复中断的支走 `AgentCore.resume`，那条路径刻意只重建
+    /// projection 给用户看，不自动续跑。
     @discardableResult
-    public func run(userMessage: String) async throws -> LoopState {
+    public func run(userMessage: String, priorMessages: [ModelMessage] = []) async throws -> LoopState {
         let messageObject = try await journal.store(
             text: userMessage,
             origin: .userAttachment,
@@ -55,7 +61,7 @@ public struct AgentLoop: Sendable {
             contentObject: messageObject
         ))
 
-        var messages = [ModelMessage(role: .user, text: userMessage)]
+        var messages = priorMessages + [ModelMessage(role: .user, text: userMessage)]
         let budget = ContextBudget(limitTokens: provider.contextWindowTokens)
 
         for turn in 1...max(1, maxTurns) {
@@ -69,8 +75,14 @@ public struct AgentLoop: Sendable {
             }
 
             let outcome = try await requestModel(messages: messages, attempt: turn)
-            if !outcome.text.isEmpty {
-                messages.append(ModelMessage(role: .assistant, text: outcome.text))
+            // 工具提议随 assistant 消息一并入 transcript：下一轮的 tool 结果要引用它们，
+            // 只记文本会让 provider 无法重建 tool_use ↔ tool_result 的对应关系。
+            if !outcome.text.isEmpty || !outcome.toolCalls.isEmpty {
+                messages.append(ModelMessage(
+                    role: .assistant,
+                    text: outcome.text,
+                    toolCalls: outcome.toolCalls
+                ))
             }
 
             guard !outcome.toolCalls.isEmpty else {
@@ -180,7 +192,13 @@ public struct AgentLoop: Sendable {
         var lines = ["[system]", systemPrompt]
         for message in messages {
             lines.append("[\(message.role.rawValue)]")
-            lines.append(message.text)
+            if !message.text.isEmpty { lines.append(message.text) }
+            // 工具提议也要落进审计文本：否则"assistant 这一轮只提议了工具、没说话"
+            // 在事件流里会呈现为一段空内容，看不出模型当时想做什么。
+            for call in message.toolCalls {
+                let arguments = String(decoding: call.argumentsJSON, as: UTF8.self)
+                lines.append("[tool-call \(call.toolName) step=\(call.stepID.rawValue)] \(arguments)")
+            }
         }
         return lines.joined(separator: "\n")
     }
