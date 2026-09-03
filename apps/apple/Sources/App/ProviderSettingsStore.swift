@@ -14,17 +14,19 @@ struct ProviderSettingsStore {
     private static let key = "provider.settings.v1"
 
     private let defaults: UserDefaults
+    private let defaultSettings: ProviderSettings
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, defaultSettings: ProviderSettings = ProviderSettings()) {
         self.defaults = defaults
+        self.defaultSettings = defaultSettings
     }
 
     func load() -> ProviderSettings {
-        guard let data = defaults.data(forKey: Self.key) else { return ProviderSettings() }
+        guard let data = defaults.data(forKey: Self.key) else { return defaultSettings }
         // 解不出来就回落默认值而不是抛错：一个旧版本残留的编码不该让 App 起不来，
         // 用户重新在设置里选一次即可，而设置界面本身不依赖这份数据能否解出。
         guard let decoded = try? JSONDecoder().decode(ProviderSettings.self, from: data) else {
-            return ProviderSettings()
+            return defaultSettings
         }
         return decoded
     }

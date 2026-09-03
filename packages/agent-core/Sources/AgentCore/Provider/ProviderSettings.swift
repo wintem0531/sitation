@@ -34,6 +34,7 @@ public struct ProviderSettings: Hashable, Sendable, Codable {
 
     public enum Kind: String, Hashable, Sendable, Codable, CaseIterable, Identifiable {
         case anthropic
+        case openAICompatible = "openai-compatible"
         /// 离线脚本 provider。列进来是因为"不配置任何 key 也能验证 loop 与界面"
         /// 应当是用户可选状态，而不是只有测试代码才走得到的路径。
         case offlineFake = "offline-fake"
@@ -43,6 +44,7 @@ public struct ProviderSettings: Hashable, Sendable, Codable {
         public var displayName: String {
             switch self {
             case .anthropic: "Anthropic"
+            case .openAICompatible: "OpenAI 兼容"
             case .offlineFake: "离线示例（不出网）"
             }
         }
@@ -51,6 +53,7 @@ public struct ProviderSettings: Hashable, Sendable, Codable {
         public var secretSlot: SecretSlot? {
             switch self {
             case .anthropic: .anthropicAPIKey
+            case .openAICompatible: .openAIAPIKey
             case .offlineFake: nil
             }
         }
@@ -58,6 +61,7 @@ public struct ProviderSettings: Hashable, Sendable, Codable {
         public var defaultModelID: String {
             switch self {
             case .anthropic: "claude-opus-5"
+            case .openAICompatible: "gpt-5"
             case .offlineFake: "offline-fake"
             }
         }
@@ -65,6 +69,7 @@ public struct ProviderSettings: Hashable, Sendable, Codable {
         public var defaultBaseURLText: String {
             switch self {
             case .anthropic: "https://api.anthropic.com"
+            case .openAICompatible: "https://api.openai.com/v1"
             case .offlineFake: ""
             }
         }
@@ -82,5 +87,7 @@ public struct ProviderSettings: Hashable, Sendable, Codable {
 
     /// 配置是否完整到可以发请求。缺什么由调用方转成界面提示，
     /// 不在这里直接生成文案——同一判断在 CLI 上要给出不同的措辞。
-    public var requiresAPIKey: Bool { kind.secretSlot != nil }
+    /// OpenAI 兼容服务常部署在内网且不要求 key；有 key 时仍按 Bearer 发送。
+    /// Anthropic 官方接口则始终要求 key。
+    public var requiresAPIKey: Bool { kind == .anthropic }
 }

@@ -47,7 +47,8 @@ targetTemplates:
         SWIFT_STRICT_CONCURRENCY: complete
         SWIFT_UPCOMING_FEATURE_EXISTENTIAL_ANY: YES
         ENABLE_USER_SCRIPT_SANDBOXING: YES
-        GENERATE_INFOPLIST_FILE: YES
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Resources/Sitation-Info.plist
         CURRENT_PROJECT_VERSION: 1
         MARKETING_VERSION: "0.1.0"
         # 未配置开发团队时也应能 build，便于 CI 与首次 clone 后验证。

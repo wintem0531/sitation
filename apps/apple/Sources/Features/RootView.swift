@@ -1,88 +1,58 @@
+import AgentCore
 import DesignSystem
 import SwiftUI
 
-/// Apple 客户端的主界面骨架。
-///
-/// 当前只实现可评审的 Presentation 层交互。项目、消息和执行步骤仍是本地预览数据，
-/// 等 Persistence/AgentCore 提供 projection 后再替换数据源；视图不会越过
-/// `AppEnvironment` 直接接触 runtime。
 struct RootView: View {
     @Environment(AppEnvironment.self) private var environment
+    @State private var section: WorkspaceKind = .project
+    @State private var selectedEntryID: String?
+    @State private var searchText = ""
+    @State private var showsCreateSheet = false
+    @State private var showsSettings = false
+    @State private var showsInspector = true
 
-    @State private var section: AppSection = .projects
-    @State private var selectedProjectID = ProjectPreview.samples[0].id
-    @State private var selectedChatID = ChatPreview.samples[0].id
-    @State private var isInspectorPresented = true
-    @State private var isExecutionExpanded = true
-    @State private var composerText = ""
-    @State private var sentMessages: [String] = []
-
-    private var selectedProject: ProjectPreview {
-        ProjectPreview.samples.first(where: { $0.id == selectedProjectID }) ?? ProjectPreview.samples[0]
+    private var visibleEntries: [WorkspaceEntry] {
+        environment.entries.filter { entry in
+            entry.kind == section && (searchText.isEmpty || entry.title.localizedCaseInsensitiveContains(searchText))
+        }
     }
 
-    private var selectedChat: ChatPreview {
-        ChatPreview.samples.first(where: { $0.id == selectedChatID }) ?? ChatPreview.samples[0]
+    private var selectedEntry: WorkspaceEntry? {
+        environment.entries.first { $0.id == selectedEntryID }
     }
 
     var body: some View {
         NavigationSplitView {
-            SidebarView(
-                section: $section,
-                selectedProjectID: $selectedProjectID,
-                selectedChatID: $selectedChatID
-            )
-            .navigationSplitViewColumnWidth(min: 220, ideal: 232, max: 260)
+            sidebar
+                .navigationSplitViewColumnWidth(min: 220, ideal: 244, max: 290)
         } detail: {
             HStack(spacing: 0) {
                 Group {
-                    switch section {
-                    case .chats:
-                        ChatDetailView(
-                            chat: selectedChat,
-                            composerText: $composerText,
-                            sentMessages: $sentMessages
-                        )
-                    case .projects:
-                        ProjectConversationView(
-                            project: selectedProject,
-                            isExecutionExpanded: $isExecutionExpanded,
-                            composerText: $composerText,
-                            sentMessages: $sentMessages
-                        )
+                    if let entry = selectedEntry {
+                        ConversationView(entry: entry, onShowSettings: { showsSettings = true })
+                            .id(entry.id)
+                    } else {
+                        EmptySelectionView(kind: section, onCreate: { showsCreateSheet = true })
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                if section == .projects, isInspectorPresented {
+                if let entry = selectedEntry, entry.kind == .project, showsInspector {
                     Divider()
-                    ProjectInspectorView(project: selectedProject)
-                        .frame(minWidth: 252, idealWidth: 276, maxWidth: 310)
+                    ProjectInspectorView(entry: entry)
+                        .frame(minWidth: 255, idealWidth: 285, maxWidth: 330)
                 }
             }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if section == .projects {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                isInspectorPresented.toggle()
-                            }
-                        } label: {
-                            Label(
-                                isInspectorPresented ? "隐藏项目详情" : "显示项目详情",
-                                systemImage: "sidebar.trailing"
-                            )
+                    if selectedEntry?.kind == .project {
+                        Button { showsInspector.toggle() } label: {
+                            Label(showsInspector ? "隐藏详情" : "显示详情", systemImage: "sidebar.trailing")
                         }
-                        .help(isInspectorPresented ? "隐藏项目详情" : "显示项目详情")
+                        .help(showsInspector ? "隐藏项目详情" : "显示项目详情")
                     }
-
-                    Menu {
-                        Button("导出项目（即将支持）") {}
-                            .disabled(true)
-                        Button("项目设置（即将支持）") {}
-                            .disabled(true)
-                    } label: {
-                        Label("更多", systemImage: "ellipsis.circle")
+                    Button { showsSettings = true } label: {
+                        Label("模型设置", systemImage: "slider.horizontal.3")
                     }
                 }
             }
@@ -90,126 +60,73 @@ struct RootView: View {
         .navigationSplitViewStyle(.balanced)
         .task {
             await environment.boot()
+            selectFirstVisibleIfNeeded()
+        }
+        .onChange(of: section) { _, _ in
+            searchText = ""
+            selectedEntryID = visibleEntries.first?.id
+        }
+        .onChange(of: environment.entries) { _, _ in
+            selectFirstVisibleIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .sitationNewProject)) { _ in
+            section = .project
+            showsCreateSheet = true
+        }
+        .sheet(isPresented: $showsCreateSheet) {
+            NewWorkspaceSheet(initialKind: section) { kind, title in
+                Task {
+                    if let id = await environment.create(kind, title: title) {
+                        section = kind
+                        selectedEntryID = id
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showsSettings) {
+            ProviderSettingsView()
+        }
+        .alert(
+            "Sitation",
+            isPresented: Binding(
+                get: { environment.alertMessage != nil },
+                set: { if !$0 { environment.dismissAlert() } }
+            )
+        ) {
+            Button("好") { environment.dismissAlert() }
+        } message: {
+            Text(environment.alertMessage ?? "")
         }
     }
-}
 
-private enum AppSection: String, CaseIterable, Identifiable {
-    case chats = "聊天"
-    case projects = "项目"
-
-    var id: String { rawValue }
-}
-
-private struct ProjectPreview: Identifiable, Hashable {
-    let id: String
-    let title: String
-    let subtitle: String
-    let updatedAt: String
-    let isActive: Bool
-
-    static let samples = [
-        ProjectPreview(
-            id: "dependency-migration",
-            title: "依赖迁移计划",
-            subtitle: "正在整理依赖与版本",
-            updatedAt: "10:24",
-            isActive: true
-        ),
-        ProjectPreview(
-            id: "auth-refactor",
-            title: "用户认证重构",
-            subtitle: "上次打开于昨天",
-            updatedAt: "昨天",
-            isActive: false
-        ),
-        ProjectPreview(
-            id: "payment-upgrade",
-            title: "支付模块升级",
-            subtitle: "尚未开始",
-            updatedAt: "周一",
-            isActive: false
-        ),
-        ProjectPreview(
-            id: "data-import",
-            title: "数据导入工具",
-            subtitle: "需求梳理",
-            updatedAt: "上周",
-            isActive: false
-        ),
-    ]
-}
-
-private struct ChatPreview: Identifiable, Hashable {
-    let id: String
-    let title: String
-    let updatedAt: String
-
-    static let samples = [
-        ChatPreview(id: "swift-question", title: "Swift 并发问题", updatedAt: "11:08"),
-        ChatPreview(id: "copy-edit", title: "润色产品说明", updatedAt: "昨天"),
-        ChatPreview(id: "trip-plan", title: "整理周末计划", updatedAt: "周一"),
-    ]
-}
-
-private struct SidebarView: View {
-    @Binding var section: AppSection
-    @Binding var selectedProjectID: String
-    @Binding var selectedChatID: String
-    @State private var searchText = ""
-
-    private var filteredProjects: [ProjectPreview] {
-        guard !searchText.isEmpty else { return ProjectPreview.samples }
-        return ProjectPreview.samples.filter { $0.title.localizedCaseInsensitiveContains(searchText) }
-    }
-
-    private var filteredChats: [ChatPreview] {
-        guard !searchText.isEmpty else { return ChatPreview.samples }
-        return ChatPreview.samples.filter { $0.title.localizedCaseInsensitiveContains(searchText) }
-    }
-
-    var body: some View {
+    private var sidebar: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: Spacing.md) {
                 HStack(spacing: Spacing.sm) {
                     Image(systemName: "point.3.connected.trianglepath.dotted")
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(.blue)
-                        .frame(width: 28, height: 28)
-                    Text("Sitation")
-                        .font(.system(size: 20, weight: .semibold))
+                    Text("Sitation").font(.system(size: 20, weight: .semibold))
                     Spacer()
                 }
 
                 Picker("内容类型", selection: $section) {
-                    ForEach(AppSection.allCases) { item in
-                        Text(item.rawValue).tag(item)
-                    }
+                    ForEach(WorkspaceKind.allCases) { kind in Text(kind.title).tag(kind) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .onChange(of: section) { _, _ in
-                    searchText = ""
-                }
 
-                Button {
-                    // 创建动作等待领域层落地；当前按钮只保留视觉与键盘入口。
-                } label: {
-                    Label(section == .projects ? "新建项目" : "新建聊天", systemImage: "plus")
+                Button { showsCreateSheet = true } label: {
+                    Label("新建\(section.title)", systemImage: "plus")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .help(section == .projects ? "项目创建即将支持" : "聊天创建即将支持")
 
                 HStack(spacing: Spacing.sm) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    TextField(section == .projects ? "搜索项目" : "搜索聊天", text: $searchText)
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("搜索\(section.title)", text: $searchText)
                         .textFieldStyle(.plain)
-                    Text("⌘K")
-                        .font(Typography.metadata)
-                        .foregroundStyle(.tertiary)
                 }
                 .padding(.horizontal, Spacing.md)
                 .frame(height: 36)
@@ -223,90 +140,67 @@ private struct SidebarView: View {
             .padding(.top, Spacing.lg)
             .padding(.bottom, Spacing.md)
 
-            Group {
-                switch section {
-                case .projects:
-                    List(selection: $selectedProjectID) {
-                    Section("最近项目") {
-                        ForEach(filteredProjects) { project in
-                            ProjectRow(project: project)
-                                .tag(project.id)
-                        }
-                    }
-                    }
-                case .chats:
-                    List(selection: $selectedChatID) {
-                    Section("最近聊天") {
-                        ForEach(filteredChats) { chat in
-                            ChatRow(chat: chat)
-                                .tag(chat.id)
-                        }
-                    }
-                    }
-                }
+            List(visibleEntries, selection: $selectedEntryID) { entry in
+                SidebarEntryRow(entry: entry, isRunning: environment.runningSessionIDs.contains(entry.id))
+                    .tag(entry.id)
             }
             #if os(macOS)
             .listStyle(.sidebar)
             #endif
+            .overlay {
+                if visibleEntries.isEmpty {
+                    ContentUnavailableView(
+                        "还没有\(section.title)",
+                        systemImage: section.systemImage,
+                        description: Text("点击上方按钮创建第一个\(section.title)。")
+                    )
+                }
+            }
 
             Divider()
             VStack(spacing: Spacing.sm) {
-                StatusRow(icon: "desktopcomputer", label: "本机", value: "开发预览", color: .green)
-                StatusRow(icon: "icloud", label: "同步", value: "尚未启用", color: .secondary)
+                SidebarStatusRow(
+                    icon: "internaldrive",
+                    label: "历史",
+                    value: environment.persistenceLabel,
+                    color: environment.persistenceLabel == "本地持久化" ? .green : .orange
+                )
+                SidebarStatusRow(icon: "cpu", label: "模型", value: environment.providerSettings.modelID, color: .blue)
             }
             .padding(Spacing.md)
         }
         .navigationTitle("")
     }
+
+    private func selectFirstVisibleIfNeeded() {
+        if let selectedEntryID, visibleEntries.contains(where: { $0.id == selectedEntryID }) { return }
+        selectedEntryID = visibleEntries.first?.id
+    }
 }
 
-private struct ProjectRow: View {
-    let project: ProjectPreview
+private struct SidebarEntryRow: View {
+    let entry: WorkspaceEntry
+    let isRunning: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: Spacing.sm) {
-            Circle()
-                .fill(project.isActive ? Color.blue : Color.secondary.opacity(0.35))
-                .frame(width: 7, height: 7)
-                .padding(.top, 6)
+            Image(systemName: entry.kind.systemImage)
+                .foregroundStyle(isRunning ? .blue : .secondary)
+                .frame(width: 18)
             VStack(alignment: .leading, spacing: 3) {
-                Text(project.title)
-                    .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
-                Text(project.subtitle)
-                    .font(.system(size: 11))
+                Text(entry.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                Text(entry.updatedAt, style: .relative)
+                    .font(Typography.metadata)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
             }
             Spacer(minLength: Spacing.xs)
-            Text(project.updatedAt)
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+            if isRunning { ProgressView().controlSize(.small) }
         }
         .padding(.vertical, 3)
     }
 }
 
-private struct ChatRow: View {
-    let chat: ChatPreview
-
-    var body: some View {
-        HStack(spacing: Spacing.sm) {
-            Image(systemName: "bubble.left")
-                .foregroundStyle(.secondary)
-            Text(chat.title)
-                .font(.system(size: 13))
-                .lineLimit(1)
-            Spacer()
-            Text(chat.updatedAt)
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-        }
-        .padding(.vertical, 3)
-    }
-}
-
-private struct StatusRow: View {
+private struct SidebarStatusRow: View {
     let icon: String
     let label: String
     let value: String
@@ -314,499 +208,494 @@ private struct StatusRow: View {
 
     var body: some View {
         HStack(spacing: Spacing.sm) {
-            Image(systemName: icon)
-                .frame(width: 18)
+            Image(systemName: icon).frame(width: 18)
             Text(label)
             Spacer()
-            Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
-            Text(value)
-                .foregroundStyle(.secondary)
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(value).lineLimit(1)
         }
         .font(Typography.metadata)
+        .foregroundStyle(.secondary)
     }
 }
 
-private struct ProjectConversationView: View {
-    let project: ProjectPreview
-    @Binding var isExecutionExpanded: Bool
-    @Binding var composerText: String
-    @Binding var sentMessages: [String]
+private struct EmptySelectionView: View {
+    let kind: WorkspaceKind
+    let onCreate: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            ConversationHeader(
-                title: project.title,
-                subtitle: "项目 · 本机预览",
-                icon: "folder"
-            )
-
-            Divider()
-
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: Spacing.xl) {
-                    TimestampLabel(text: "今天 10:24")
-                    UserMessageBubble(text: "整理项目依赖并生成迁移计划，输出到 docs/migration-plan.md。")
-                    AssistantMessage(
-                        isExecutionExpanded: $isExecutionExpanded,
-                        sentMessages: sentMessages
-                    )
-                }
-                .frame(maxWidth: 760, alignment: .leading)
-                .padding(.horizontal, Spacing.xl)
-                .padding(.vertical, Spacing.xl)
-                .frame(maxWidth: .infinity)
-            }
-
-            ComposerView(
-                placeholder: "描述你想让 Sitation 完成的任务…",
-                text: $composerText,
-                onSend: send
-            )
-            .frame(maxWidth: 820)
-            .padding(.horizontal, Spacing.xl)
-            .padding(.bottom, Spacing.lg)
+        ContentUnavailableView {
+            Label("选择或新建\(kind.title)", systemImage: kind.systemImage)
+        } description: {
+            Text(kind == .project ? "项目拥有独立工作区，并可使用文件工具。" : "聊天只连接模型，不会访问项目文件。")
+        } actions: {
+            Button("新建\(kind.title)", action: onCreate).buttonStyle(.borderedProminent)
         }
-        .background(Color.primary.opacity(0.018))
-    }
-
-    private func send() {
-        let message = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty else { return }
-        sentMessages.append(message)
-        composerText = ""
     }
 }
 
-private struct ChatDetailView: View {
-    let chat: ChatPreview
-    @Binding var composerText: String
-    @Binding var sentMessages: [String]
+private struct ConversationView: View {
+    @Environment(AppEnvironment.self) private var environment
+    let entry: WorkspaceEntry
+    let onShowSettings: () -> Void
+    @State private var draft = ""
+
+    private var projection: ConversationProjection? { environment.projection(for: entry.id) }
+    private var isRunning: Bool { environment.runningSessionIDs.contains(entry.id) }
 
     var body: some View {
         VStack(spacing: 0) {
-            ConversationHeader(title: chat.title, subtitle: "纯聊天", icon: "bubble.left")
+            conversationHeader
             Divider()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: Spacing.xl) {
-                    TimestampLabel(text: "今天 11:08")
-                    UserMessageBubble(text: "Swift 里的 actor 和传统锁应该怎么选择？")
-                    HStack(alignment: .top, spacing: Spacing.md) {
-                        AgentAvatar()
-                        VStack(alignment: .leading, spacing: Spacing.sm) {
-                            Text("Sitation")
-                                .font(.system(size: 14, weight: .semibold))
-                            Text("如果状态天然属于一个异步对象，优先使用 actor；如果只是保护很小的同步临界区，锁通常更直接。纯聊天模式不会启动本地运行环境，也不会创建项目文件。")
-                                .font(Typography.messageBody)
-                                .lineSpacing(5)
-                                .textSelection(.enabled)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: Spacing.xl) {
+                        if let projection, !projection.items.isEmpty {
+                            ForEach(projection.items) { item in
+                                ConversationItemView(item: item)
+                            }
+                        } else {
+                            WelcomeCard(kind: entry.kind)
                         }
+                        if let streaming = environment.streamingTextBySession[entry.id], !streaming.isEmpty {
+                            AssistantBubble(text: streaming, isStreaming: true)
+                        } else if isRunning {
+                            ThinkingRow()
+                        }
+                        Color.clear.frame(height: 1).id("bottom")
                     }
-                    ForEach(sentMessages, id: \.self) { text in
-                        UserMessageBubble(text: text)
-                    }
+                    .frame(maxWidth: 780, alignment: .leading)
+                    .padding(.horizontal, Spacing.xl)
+                    .padding(.vertical, Spacing.xl)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: 720, alignment: .leading)
-                .padding(Spacing.xl)
-                .frame(maxWidth: .infinity)
+                .onChange(of: projection?.lastEventID?.rawValue) { _, _ in
+                    withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+                .onChange(of: environment.streamingTextBySession[entry.id]) { _, _ in
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
             }
             ComposerView(
-                placeholder: "询问任何问题…",
-                text: $composerText,
-                showsAgentControls: false,
-                onSend: send
+                text: $draft,
+                isRunning: isRunning,
+                projectMode: entry.kind == .project,
+                onSend: send,
+                onStop: { environment.stop(entryID: entry.id) }
             )
-            .frame(maxWidth: 780)
+            .frame(maxWidth: 840)
             .padding(.horizontal, Spacing.xl)
             .padding(.bottom, Spacing.lg)
         }
+        .background(Color.primary.opacity(0.012))
     }
 
-    private func send() {
-        let message = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty else { return }
-        sentMessages.append(message)
-        composerText = ""
-    }
-}
-
-private struct ConversationHeader: View {
-    let title: String
-    let subtitle: String
-    let icon: String
-
-    var body: some View {
+    private var conversationHeader: some View {
         HStack(spacing: Spacing.md) {
-            Image(systemName: icon)
-                .foregroundStyle(.secondary)
+            Image(systemName: entry.kind.systemImage).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold))
-                Text(subtitle)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Text("未保存的预览")
-                .font(Typography.metadata)
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, Spacing.lg)
-        .frame(height: 52)
-    }
-}
-
-private struct TimestampLabel: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(Typography.metadata)
-            .foregroundStyle(.tertiary)
-    }
-}
-
-private struct UserMessageBubble: View {
-    let text: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: Spacing.md) {
-            Circle()
-                .fill(.blue)
-                .frame(width: 30, height: 30)
-                .overlay {
-                    Text("你")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-            Text(text)
-                .font(Typography.messageBody)
-                .padding(.horizontal, Spacing.lg)
-                .padding(.vertical, Spacing.md)
-                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: CornerRadius.md))
-                .overlay {
-                    RoundedRectangle(cornerRadius: CornerRadius.md)
-                        .stroke(SemanticColor.separator, lineWidth: 0.5)
-                }
-                .textSelection(.enabled)
-            Spacer(minLength: Spacing.xl)
-        }
-    }
-}
-
-private struct AssistantMessage: View {
-    @Binding var isExecutionExpanded: Bool
-    let sentMessages: [String]
-
-    var body: some View {
-        HStack(alignment: .top, spacing: Spacing.md) {
-            AgentAvatar()
-            VStack(alignment: .leading, spacing: Spacing.md) {
-                HStack(spacing: Spacing.sm) {
-                    Text("Sitation")
-                        .font(.system(size: 14, weight: .semibold))
-                    Text("10:24")
-                        .font(Typography.metadata)
-                        .foregroundStyle(.tertiary)
-                }
-
-                Text("收到。我会先梳理当前项目的依赖与版本使用情况，识别潜在风险与不兼容点，然后生成分阶段的迁移计划。")
-                    .font(Typography.messageBody)
-                    .lineSpacing(5)
-                    .textSelection(.enabled)
-
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text("计划步骤")
-                        .font(.system(size: 13, weight: .semibold))
-                    Label("分析配置与依赖图", systemImage: "circle.fill")
-                    Label("识别风险与不兼容项", systemImage: "circle.fill")
-                    Label("生成迁移计划文档", systemImage: "circle.fill")
-                }
-                .font(.system(size: 13))
-                .symbolRenderingMode(.hierarchical)
-
-                ExecutionStepView(isExpanded: $isExecutionExpanded)
-
-                ForEach(sentMessages, id: \.self) { message in
-                    Text("已收到后续指令：“\(message)”——当前版本仅保留在界面预览中。")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}
-
-private struct AgentAvatar: View {
-    var body: some View {
-        Circle()
-            .fill(.blue)
-            .frame(width: 30, height: 30)
-            .overlay {
-                Text("S")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
-    }
-}
-
-private struct ExecutionStepView: View {
-    @Binding var isExpanded: Bool
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    isExpanded.toggle()
-                }
-            } label: {
-                HStack(spacing: Spacing.sm) {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text("分析 Package.swift")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("预览")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.blue)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.blue.opacity(0.08), in: Capsule())
-                    Spacer()
-                    Text("占位数据")
-                        .font(Typography.metadata)
-                        .foregroundStyle(.tertiary)
-                }
-                .contentShape(Rectangle())
-                .padding(.horizontal, Spacing.md)
-                .frame(height: 40)
-            }
-            .buttonStyle(.plain)
-
-            if isExpanded {
-                Divider()
-                VStack(alignment: .leading, spacing: Spacing.md) {
-                    StepRow(number: 1, title: "读取 Package.swift", detail: "读取 1 个文件", isComplete: true)
-                    StepRow(number: 2, title: "提取依赖与版本信息", detail: "等待 Agent Core 接入", isComplete: false)
-                    StepRow(number: 3, title: "解析目标与产品配置", detail: "等待 Agent Core 接入", isComplete: false)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("$ sed -n '1,80p' Package.swift")
-                        Text("// 执行日志将在 runtime 接入后显示")
-                            .foregroundStyle(.secondary)
-                        Text("// 当前为界面占位内容")
-                            .foregroundStyle(.secondary)
-                    }
-                    .font(Typography.terminalOutput)
-                    .padding(Spacing.md)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: CornerRadius.sm))
-                }
-                .padding(Spacing.md)
-            }
-        }
-        .background(Color.primary.opacity(0.018), in: RoundedRectangle(cornerRadius: CornerRadius.md))
-        .overlay {
-            RoundedRectangle(cornerRadius: CornerRadius.md)
-                .stroke(SemanticColor.separator, lineWidth: 0.7)
-        }
-    }
-}
-
-private struct StepRow: View {
-    let number: Int
-    let title: String
-    let detail: String
-    let isComplete: Bool
-
-    var body: some View {
-        HStack(alignment: .top, spacing: Spacing.sm) {
-            Image(systemName: isComplete ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(isComplete ? Color.green : Color.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(number)  \(title)")
-                    .font(.system(size: 12, weight: .medium))
-                Text(detail)
+                Text(entry.title).font(.system(size: 15, weight: .semibold))
+                Text(entry.kind == .project ? "项目 · 文件工具已启用" : "纯聊天 · 无工具")
                     .font(Typography.metadata)
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            Button(action: onShowSettings) {
+                HStack(spacing: 5) {
+                    Circle().fill(.blue).frame(width: 6, height: 6)
+                    Text(environment.providerSummary).lineLimit(1)
+                }
+            }
+            .buttonStyle(.plain)
+            .font(Typography.metadata)
+            .foregroundStyle(.secondary)
         }
+        .padding(.horizontal, Spacing.lg)
+        .frame(height: 58)
+    }
+
+    private func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        draft = ""
+        environment.submit(message: text, to: entry.id)
+    }
+}
+
+private struct WelcomeCard: View {
+    let kind: WorkspaceKind
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.md) {
+            Label(kind == .project ? "开始一个 Agent 项目" : "开始对话", systemImage: kind.systemImage)
+                .font(.headline)
+            Text(kind == .project
+                 ? "描述目标，Agent 可以在该项目的独立工作区中读取、创建和精确编辑文件。Shell/Linux VM 尚未接入。"
+                 : "直接输入问题。纯聊天不会声明或运行任何本地工具。")
+                .font(Typography.messageBody)
+                .foregroundStyle(.secondary)
+                .lineSpacing(4)
+        }
+        .padding(Spacing.lg)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: CornerRadius.md))
+        .overlay { RoundedRectangle(cornerRadius: CornerRadius.md).stroke(SemanticColor.separator, lineWidth: 0.5) }
+    }
+}
+
+private struct ConversationItemView: View {
+    let item: ConversationItem
+
+    @ViewBuilder
+    var body: some View {
+        switch item {
+        case let .userMessage(message):
+            HStack {
+                Spacer(minLength: 80)
+                Text(message.text.value)
+                    .font(Typography.messageBody)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, Spacing.lg)
+                    .padding(.vertical, Spacing.md)
+                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: CornerRadius.lg))
+            }
+        case let .assistantMessage(message):
+            AssistantBubble(text: message.text.value, isStreaming: false)
+        case let .step(step):
+            StepCard(step: step)
+        case let .notice(notice):
+            NoticeCard(notice: notice)
+        }
+    }
+}
+
+private struct AssistantBubble: View {
+    let text: String
+    let isStreaming: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Spacing.md) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.gradient)
+                Image(systemName: "sparkles").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+            }
+            .frame(width: 30, height: 30)
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                HStack {
+                    Text("Sitation").font(.system(size: 13, weight: .semibold))
+                    if isStreaming { ProgressView().controlSize(.mini) }
+                }
+                Text(text)
+                    .font(Typography.messageBody)
+                    .lineSpacing(5)
+                    .textSelection(.enabled)
+            }
+            Spacer(minLength: 30)
+        }
+    }
+}
+
+private struct ThinkingRow: View {
+    var body: some View {
+        HStack(spacing: Spacing.md) {
+            ProgressView().controlSize(.small)
+            Text("正在请求模型…").font(.system(size: 13)).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct StepCard: View {
+    let step: StepItem
+    @State private var expanded = false
+
+    private var stateText: String {
+        switch step.state {
+        case .proposed: "等待执行"
+        case .running: "执行中"
+        case .completed: "已完成"
+        case .permissionDenied: "权限被拒"
+        case .failed: "失败"
+        }
+    }
+
+    private var stateColor: Color {
+        switch step.state {
+        case .completed: .green
+        case .failed, .permissionDenied: .red
+        case .running: .blue
+        case .proposed: .orange
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            Button { withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() } } label: {
+                HStack {
+                    Image(systemName: "wrench.and.screwdriver")
+                    Text(step.toolName).font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Circle().fill(stateColor).frame(width: 7, height: 7)
+                    Text(stateText).font(Typography.metadata).foregroundStyle(.secondary)
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2)
+                }
+            }
+            .buttonStyle(.plain)
+            if expanded {
+                Text(step.arguments.value).font(Typography.terminalOutput).textSelection(.enabled)
+                if !step.output.isEmpty { Text(step.output).font(Typography.terminalOutput).textSelection(.enabled) }
+                if let result = step.result, !result.value.isEmpty {
+                    Divider()
+                    Text(result.value).font(Typography.terminalOutput).textSelection(.enabled)
+                }
+                if let status = step.exitStatus { Text(status).font(Typography.metadata).foregroundStyle(.secondary) }
+            }
+        }
+        .padding(Spacing.md)
+        .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: CornerRadius.md))
+        .overlay { RoundedRectangle(cornerRadius: CornerRadius.md).stroke(SemanticColor.separator, lineWidth: 0.5) }
+    }
+}
+
+private struct NoticeCard: View {
+    let notice: NoticeItem
+    var body: some View {
+        Label(notice.text, systemImage: notice.kind == .blocking ? "exclamationmark.triangle" : "info.circle")
+            .font(.system(size: 12))
+            .foregroundStyle(notice.kind == .blocking ? Color.orange : Color.secondary)
+            .padding(Spacing.md)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.orange.opacity(notice.kind == .blocking ? 0.08 : 0.03), in: RoundedRectangle(cornerRadius: CornerRadius.sm))
     }
 }
 
 private struct ComposerView: View {
-    let placeholder: String
     @Binding var text: String
-    var showsAgentControls = true
+    let isRunning: Bool
+    let projectMode: Bool
     let onSend: () -> Void
+    let onStop: () -> Void
 
     var body: some View {
-        VStack(spacing: Spacing.md) {
-            TextField(placeholder, text: $text, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(Typography.messageBody)
-                .lineLimit(2 ... 5)
-                .onSubmit(onSend)
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            TextField(
+                projectMode ? "描述目标或让 Agent 修改项目文件…" : "输入消息…",
+                text: $text,
+                axis: .vertical
+            )
+            .textFieldStyle(.plain)
+            .lineLimit(1...7)
+            .font(Typography.messageBody)
+            .onSubmit { if !isRunning { onSend() } }
 
-            HStack(spacing: Spacing.sm) {
-                Button {} label: {
-                    Label("添加附件", systemImage: "paperclip")
-                        .labelStyle(.iconOnly)
-                }
-                .buttonStyle(.borderless)
-                .help("附件即将支持")
-
-                if showsAgentControls {
-                    Menu("Agent · 本地执行") {
-                        Button("本地 Agent（开发占位）") {}
-                    }
-                    .menuStyle(.borderlessButton)
-
-                    Menu("需要确认") {
-                        Button("每次确认（开发占位）") {}
-                    }
-                    .menuStyle(.borderlessButton)
+            HStack {
+                if projectMode {
+                    Label("read · write · edit", systemImage: "folder.badge.gearshape")
+                        .font(Typography.metadata)
+                        .foregroundStyle(.secondary)
                 } else {
-                    Menu("默认模型") {
-                        Button("模型配置即将支持") {}
-                            .disabled(true)
-                    }
-                    .menuStyle(.borderlessButton)
+                    Text("不会访问本地文件").font(Typography.metadata).foregroundStyle(.secondary)
                 }
-
                 Spacer()
-
-                Button(action: onSend) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
-                        .background(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.secondary : Color.blue)
-                        .clipShape(RoundedRectangle(cornerRadius: CornerRadius.sm))
+                if isRunning {
+                    Button(action: onStop) { Label("停止", systemImage: "stop.fill") }
+                        .buttonStyle(.bordered)
+                } else {
+                    Button(action: onSend) { Label("发送", systemImage: "arrow.up") }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .buttonStyle(.plain)
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .keyboardShortcut(.return, modifiers: .command)
             }
         }
-        .padding(Spacing.lg)
-        .background(.background, in: RoundedRectangle(cornerRadius: CornerRadius.md))
-        .overlay {
-            RoundedRectangle(cornerRadius: CornerRadius.md)
-                .stroke(SemanticColor.separator, lineWidth: 0.8)
-        }
+        .padding(Spacing.md)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: CornerRadius.lg))
+        .overlay { RoundedRectangle(cornerRadius: CornerRadius.lg).stroke(SemanticColor.separator, lineWidth: 0.7) }
     }
 }
 
 private struct ProjectInspectorView: View {
-    let project: ProjectPreview
+    @Environment(AppEnvironment.self) private var environment
+    let entry: WorkspaceEntry
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text("项目详情")
-                        .font(.system(size: 15, weight: .semibold))
-                    Spacer()
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+            VStack(alignment: .leading, spacing: Spacing.xl) {
+                inspectorSection("项目") {
+                    Label(entry.title, systemImage: "folder")
+                    if let root = environment.workspaceRoot(for: entry.id) {
+                        Text(root.absolutePath).font(Typography.terminalOutput).textSelection(.enabled)
+                    }
+                }
+                inspectorSection("文件") {
+                    let files = environment.files(for: entry.id)
+                    if files.isEmpty {
+                        Text("尚无文件。Agent 写入后会显示在这里。").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(files) { file in
+                            HStack {
+                                Image(systemName: "doc.text").foregroundStyle(.secondary)
+                                Text(file.relativePath).lineLimit(1)
+                                Spacer()
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(file.byteCount), countStyle: .file))
+                                    .font(Typography.metadata).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                inspectorSection("运行环境") {
+                    runtimeSummary
+                    Text("真实 Linux VM 尚未接入；当前项目只开放应用沙箱文件工具。")
+                        .font(Typography.metadata)
                         .foregroundStyle(.secondary)
                 }
-                .padding(Spacing.lg)
-
-                Divider()
-                InspectorCurrentTask(project: project)
-                Divider()
-                PlaceholderSection(
-                    title: "文件变更",
-                    status: "即将支持",
-                    icon: "doc.badge.plus",
-                    message: "文件变更展示与管理功能将在持久化层落地后接入。"
-                )
-                Divider()
-                PlaceholderSection(
-                    title: "运行环境",
-                    status: "尚未接入",
-                    icon: "shippingbox",
-                    message: "真实 runtime 接入后，这里会显示能力与健康状态。"
-                )
-                Divider()
-                PlaceholderSection(
-                    title: "同步",
-                    status: "尚未启用",
-                    icon: "icloud",
-                    message: "CloudKit 同步与跨设备恢复将在后续阶段提供。"
-                )
+                inspectorSection("同步") {
+                    Label("仅本机", systemImage: "externaldrive")
+                    Text("CloudKit 尚未启用。事件和对象已持久化到本机。")
+                        .font(Typography.metadata).foregroundStyle(.secondary)
+                }
             }
+            .padding(Spacing.lg)
         }
-        .background(Color.primary.opacity(0.012))
+        .background(Color.secondary.opacity(0.025))
+    }
+
+    @ViewBuilder
+    private var runtimeSummary: some View {
+        switch environment.bootState {
+        case .notBooted: Label("尚未启动", systemImage: "circle")
+        case .booting: Label("正在初始化", systemImage: "clock")
+        case .ready: Label("Agent Core 就绪", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case let .failed(reason): Label(reason, systemImage: "xmark.octagon").foregroundStyle(.red)
+        }
+    }
+
+    private func inspectorSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            Text(title.uppercased()).font(Typography.metadata).foregroundStyle(.secondary)
+            content().font(.system(size: 12))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-private struct InspectorCurrentTask: View {
-    let project: ProjectPreview
+private struct NewWorkspaceSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var kind: WorkspaceKind
+    @State private var title = ""
+    let onCreate: (WorkspaceKind, String) -> Void
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.md) {
-            Text("当前任务")
-                .font(.system(size: 14, weight: .semibold))
-
-            InspectorValue(label: "项目", value: project.title)
-            InspectorValue(label: "状态", value: "界面预览")
-            InspectorValue(label: "存储", value: "仅本机")
-        }
-        .padding(Spacing.lg)
+    init(initialKind: WorkspaceKind, onCreate: @escaping (WorkspaceKind, String) -> Void) {
+        _kind = State(initialValue: initialKind)
+        self.onCreate = onCreate
     }
-}
-
-private struct InspectorValue: View {
-    let label: String
-    let value: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(Typography.metadata)
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 12, weight: .medium))
-        }
-    }
-}
-
-private struct PlaceholderSection: View {
-    let title: String
-    let status: String
-    let icon: String
-    let message: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.lg) {
-            HStack(spacing: Spacing.sm) {
-                Text(title)
-                    .font(.system(size: 14, weight: .semibold))
-                Text(status)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.secondary.opacity(0.08), in: Capsule())
-                Spacer()
+            Text("新建").font(.title2.bold())
+            Picker("类型", selection: $kind) {
+                ForEach(WorkspaceKind.allCases) { item in Label(item.title, systemImage: item.systemImage).tag(item) }
             }
-
-            HStack(alignment: .top, spacing: Spacing.md) {
-                Image(systemName: icon)
-                    .font(.system(size: 22, weight: .light))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 30)
-                Text(message)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+            .pickerStyle(.segmented)
+            TextField(kind == .project ? "项目名称" : "聊天名称", text: $title)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(create)
+            Text(kind == .project ? "项目拥有独立工作区和文件工具。" : "聊天只使用模型，不会读取或修改文件。")
+                .font(.callout).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("创建", action: create).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }
         }
-        .padding(Spacing.lg)
+        .padding(Spacing.xl)
+        .frame(width: 420)
     }
+
+    private func create() {
+        onCreate(kind, title)
+        dismiss()
+    }
+}
+
+private struct ProviderSettingsView: View {
+    @Environment(AppEnvironment.self) private var environment
+    @Environment(\.dismiss) private var dismiss
+    @State private var kind: ProviderSettings.Kind = .openAICompatible
+    @State private var modelID = ""
+    @State private var baseURL = ""
+    @State private var maxOutputTokens = "4096"
+    @State private var contextWindowTokens = "200000"
+    @State private var apiKey = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.lg) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("模型设置").font(.title2.bold())
+                    Text("端点与模型保存在本机；API key 只进入 Keychain。")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            Form {
+                Picker("Provider", selection: $kind) {
+                    ForEach(ProviderSettings.Kind.allCases) { item in Text(item.displayName).tag(item) }
+                }
+                TextField("模型", text: $modelID)
+                    .disabled(kind == .offlineFake)
+                TextField("Base URL", text: $baseURL)
+                    .disabled(kind == .offlineFake)
+                TextField("最大输出 tokens", text: $maxOutputTokens)
+                    .disabled(kind == .offlineFake)
+                TextField("上下文 tokens", text: $contextWindowTokens)
+                    .disabled(kind == .offlineFake)
+                if kind.secretSlot != nil {
+                    SecureField(environment.hasProviderSecret ? "API key（已保存，留空保持不变）" : "API key（兼容端点可留空）", text: $apiKey)
+                    if environment.hasProviderSecret {
+                        Button("移除已保存的 API key", role: .destructive) { environment.removeProviderSecret() }
+                    }
+                }
+            }
+            if baseURL.lowercased().hasPrefix("http://") {
+                Label("当前端点使用明文 HTTP，仅适合可信内网或开发环境。", systemImage: "exclamationmark.shield")
+                    .font(.callout).foregroundStyle(.orange)
+            }
+            HStack {
+                Button("使用建议的 Qwen 配置") { apply(AppEnvironment.suggestedQwenSettings) }
+                Spacer()
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("保存") {
+                    let settings = ProviderSettings(
+                        kind: kind,
+                        modelID: modelID.trimmingCharacters(in: .whitespacesAndNewlines),
+                        baseURLText: baseURL.trimmingCharacters(in: .whitespacesAndNewlines),
+                        maxOutputTokens: Int(maxOutputTokens) ?? 4096,
+                        contextWindowTokens: Int(contextWindowTokens) ?? 200_000
+                    )
+                    environment.updateProvider(settings: settings, apiKey: apiKey)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(kind != .offlineFake && (modelID.isEmpty || baseURL.isEmpty))
+            }
+        }
+        .padding(Spacing.xl)
+        .frame(minWidth: 560, minHeight: 500)
+        .onAppear { apply(environment.providerSettings) }
+        .onChange(of: kind) { oldValue, newValue in
+            guard oldValue != newValue else { return }
+            modelID = newValue.defaultModelID
+            baseURL = newValue.defaultBaseURLText
+        }
+    }
+
+    private func apply(_ settings: ProviderSettings) {
+        kind = settings.kind
+        modelID = settings.modelID
+        baseURL = settings.baseURLText
+        maxOutputTokens = String(settings.maxOutputTokens)
+        contextWindowTokens = String(settings.contextWindowTokens)
+    }
+}
+
+extension Notification.Name {
+    static let sitationNewProject = Notification.Name("dev.sitation.new-project")
 }

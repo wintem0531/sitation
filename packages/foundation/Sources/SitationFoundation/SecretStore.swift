@@ -58,4 +58,5 @@ public final class InMemorySecretStore: SecretStore {
 /// 一处拼错就变成一个永远匹配不上的槽位，而这种错误在运行时不会报错。
 public extension SecretSlot {
     static let anthropicAPIKey = SecretSlot(name: "provider.anthropic.api-key")
+    static let openAIAPIKey = SecretSlot(name: "provider.openai-compatible.api-key")
 }

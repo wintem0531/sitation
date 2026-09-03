@@ -34,7 +34,9 @@ struct SitationApp: App {
 struct SitationCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("新建项目") {}
+            Button("新建项目") {
+                NotificationCenter.default.post(name: .sitationNewProject, object: nil)
+            }
                 .keyboardShortcut("n", modifiers: .command)
         }
     }

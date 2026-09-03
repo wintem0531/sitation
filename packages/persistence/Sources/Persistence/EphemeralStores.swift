@@ -81,8 +81,13 @@ public actor EphemeralEventStore: EventStoreObserving {
     /// 首条用户消息补一个更好的——这一分工与"UI 通过 projection 获得状态"不冲突，
     /// projection 负责结构，标题属于展示。
     public func projection(forSession sessionID: SessionID) async throws -> SessionProjection {
-        let all = byID.values.sorted { $0.eventID.rawValue < $1.eventID.rawValue }
+        EventStoreProjection.build(events: Array(byID.values), sessionID: sessionID)
+    }
+}
 
+enum EventStoreProjection {
+    static func build(events: [ExecutionEvent], sessionID: SessionID) -> SessionProjection {
+        let all = events.sorted { $0.eventID.rawValue < $1.eventID.rawValue }
         var runs: [RunID: Run] = [:]
         var runOrder: [RunID] = []
         var latestCheckpoint: Checkpoint?
@@ -92,7 +97,7 @@ public actor EphemeralEventStore: EventStoreObserving {
         for event in all {
             if case let .runCreated(owner, parentCheckpoint) = event.payload {
                 guard owner == sessionID else { continue }
-                runOrder.append(event.runID)
+                if runs[event.runID] == nil { runOrder.append(event.runID) }
                 runs[event.runID] = Run(
                     runID: event.runID,
                     sessionID: sessionID,
@@ -104,12 +109,8 @@ public actor EphemeralEventStore: EventStoreObserving {
                 updatedAt = event.recordedAt
                 continue
             }
-
-            // 只处理属于本会话的 run。其他会话的事件同在一个 store 里，
-            // 但不该影响这个 projection。
             guard let existing = runs[event.runID] else { continue }
             updatedAt = event.recordedAt
-
             switch event.payload {
             case let .environmentResolved(environmentDigest, runtimeDigest):
                 runs[event.runID] = existing.with(
@@ -117,47 +118,38 @@ public actor EphemeralEventStore: EventStoreObserving {
                     environmentDigest: environmentDigest
                 )
             case let .checkpointCreated(checkpointID, treeDigest):
-                // `Checkpoint` 要求 environmentDigest，而 checkpointCreated 事件不带。
-                // 取此前 environmentResolved 记下的值；没有则不构造——
-                // 一个不知道环境的 checkpoint 本就不是可移植 checkpoint，
-                // 编一个占位 digest 会让"portable"这个判断从此不可信。
                 guard let environmentDigest = runs[event.runID]?.environmentDigest else { continue }
                 latestCheckpoint = Checkpoint(
                     checkpointID: checkpointID,
                     runID: event.runID,
                     treeDigest: treeDigest,
                     environmentDigest: environmentDigest,
-                    // 该 checkpoint 涵盖到这条事件为止的全部事件。
                     lastEventID: event.eventID,
                     portable: true,
                     createdByDevice: event.deviceID,
                     createdAt: event.recordedAt
                 )
             default:
-                if let state = Self.runState(for: event.payload) {
+                if let state = runState(for: event.payload) {
                     runs[event.runID] = existing.with(state: state)
                 }
             }
         }
 
         let now = Date()
-        let session = Session(
-            sessionID: sessionID,
-            title: "会话 \(sessionID.rawValue.suffix(6))",
-            createdAt: createdAt ?? now,
-            updatedAt: updatedAt ?? createdAt ?? now,
-            headRunID: runOrder.last
-        )
         return SessionProjection(
-            session: session,
+            session: Session(
+                sessionID: sessionID,
+                title: "会话 \(sessionID.rawValue.suffix(6))",
+                createdAt: createdAt ?? now,
+                updatedAt: updatedAt ?? createdAt ?? now,
+                headRunID: runOrder.last
+            ),
             runs: runOrder.compactMap { runs[$0] },
             latestCheckpoint: latestCheckpoint
         )
     }
 
-    /// 只有这四类事件改变 run 状态；其余事件不动它。
-    /// `runPaused` 映射到 `.paused` 而非 `.failed`：达到轮数上限、权限被拒
-    /// 都是可恢复位置，报成失败会让用户以为不能续跑。
     private static func runState(for payload: ExecutionEvent.Payload) -> Run.State? {
         switch payload {
         case .runCompleted: .completed
