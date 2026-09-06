@@ -36,6 +36,8 @@ targetTemplates:
         product: AgentCore
       - package: Sitation
         product: DesignSystem
+      - package: Sitation
+        product: Presentation
       # RuntimeFake 是开发期装配：真实 runtime 未接入前，UI 需要一个能真正完成
       # boot -> capability 协商的实现，否则无法验证"据 capability 选路"这条链路。
       # 接入真实 runtime 后应从此处移除。

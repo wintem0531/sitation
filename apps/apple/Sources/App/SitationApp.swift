@@ -16,10 +16,14 @@ struct SitationApp: App {
         WindowGroup {
             RootView()
                 .environment(environment)
-                .frame(minWidth: 1180, minHeight: 720)
+                .tint(SemanticColor.brand)
+                #if os(macOS)
+                .frame(minWidth: 760, minHeight: 600)
+                #endif
         }
         #if os(macOS)
         // macOS 优先多窗口与键盘；标题栏留给会话名，不占用内容区。
+        .defaultSize(width: 1280, height: 800)
         .windowToolbarStyle(.unified)
         .commands {
             SitationCommands()
@@ -33,11 +37,19 @@ struct SitationApp: App {
 /// 避免菜单绕过权限判定或走另一条写入路径。
 struct SitationCommands: Commands {
     var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("模型设置…") {
+                NotificationCenter.default.post(name: .sitationSettings, object: nil)
+            }.keyboardShortcut(",", modifiers: .command)
+        }
         CommandGroup(replacing: .newItem) {
             Button("新建项目") {
                 NotificationCenter.default.post(name: .sitationNewProject, object: nil)
             }
                 .keyboardShortcut("n", modifiers: .command)
+            Button("新建聊天") {
+                NotificationCenter.default.post(name: .sitationNewChat, object: nil)
+            }.keyboardShortcut("n", modifiers: [.command, .shift])
         }
     }
 }

@@ -14,6 +14,7 @@ let package = Package(
         .library(name: "AgentCore", targets: ["AgentCore"]),
         .library(name: "SyncCloudKit", targets: ["SyncCloudKit"]),
         .library(name: "DesignSystem", targets: ["DesignSystem"]),
+        .library(name: "Presentation", targets: ["Presentation"]),
         .library(name: "RuntimeFake", targets: ["RuntimeFake"]),
         .library(name: "RuntimeMacVZ", targets: ["RuntimeMacVZ"]),
         .library(name: "RuntimeIOSISH", targets: ["RuntimeIOSISH"]),
@@ -59,6 +60,19 @@ let package = Package(
             name: "DesignSystem",
             dependencies: ["SitationFoundation"],
             path: "packages/design-system/Sources/DesignSystem",
+            swiftSettings: .strict
+        ),
+
+        .target(
+            name: "Presentation",
+            dependencies: ["SitationFoundation"],
+            path: "packages/presentation/Sources/Presentation",
+            swiftSettings: .strict
+        ),
+        .testTarget(
+            name: "PresentationTests",
+            dependencies: ["Presentation", "SitationFoundation"],
+            path: "tests/unit/PresentationTests",
             swiftSettings: .strict
         ),
 

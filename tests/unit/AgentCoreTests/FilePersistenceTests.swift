@@ -49,6 +49,32 @@ struct FilePersistenceTests {
         #expect(try await filesystem.store(contentsOf: path) == digest)
     }
 
+    @Test("旧 ISO 日期事件可恢复，追加后仍保留旧事件")
+    func legacyEventsSurviveMigration() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("events.json")
+        let runID = RunID.generate()
+        let original = ExecutionEvent(
+            eventID: .generate(), runID: runID,
+            recordedAt: Date(timeIntervalSince1970: 1_780_000_000), deviceID: .generate(),
+            payload: .runCreated(sessionID: .generate(), parentCheckpoint: nil)
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode([original]).write(to: file)
+        let store = try FileEventStore(fileURL: file)
+        #expect(try await store.events(forRun: runID, after: nil, limit: 10) == [original])
+        let next = ExecutionEvent(
+            eventID: .generate(after: original.eventID), runID: runID,
+            recordedAt: Date(), deviceID: original.deviceID, payload: .runPaused(reason: "test")
+        )
+        _ = try await store.append([next])
+        let reopened = try FileEventStore(fileURL: file)
+        #expect(try await reopened.events(forRun: runID, after: nil, limit: 10) == [original, next])
+    }
+
     private func temporaryRoot() -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("sitation-tests-\(UUID().uuidString)", isDirectory: true)

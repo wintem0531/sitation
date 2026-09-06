@@ -3,6 +3,7 @@ import Domain
 import Foundation
 import Observation
 import Persistence
+import Presentation
 import RuntimeContracts
 import RuntimeFake
 import SitationFoundation
@@ -44,6 +45,7 @@ final class AppEnvironment {
     private let secretStore: any SecretStore
     private let deviceID: DeviceID
     private var activeTasks: [String: Task<Void, Never>] = [:]
+    private var streamingRequestIDs: [String: String] = [:]
     private var eventObservationTask: Task<Void, Never>?
 
     static let suggestedQwenSettings = ProviderSettings(
@@ -84,7 +86,7 @@ final class AppEnvironment {
         self.deviceID = DeviceID(DeviceIdentity.current())
         self.sessionID = SessionID.generate()
         self.providerSettings = providerStore.load()
-        self.entries = (try? catalogStore.load()) ?? []
+        self.entries = try catalogStore.load()
     }
 
     private init(ephemeralWarning: String) {
@@ -164,8 +166,9 @@ final class AppEnvironment {
             try await localFilesystem?.ensureWorkspace(for: entry.sessionID)
             let journal = makeJournal(runID: entry.runID)
             try await journal.append(.runCreated(sessionID: entry.sessionID, parentCheckpoint: nil))
-            entries.insert(entry, at: 0)
-            try saveCatalog()
+            let updated = [entry] + entries
+            try catalogStore?.save(updated)
+            entries = updated
             await refresh(entry)
             return entry.id
         } catch {
@@ -174,15 +177,94 @@ final class AppEnvironment {
         }
     }
 
-    func submit(message: String, to entryID: String) {
+    @discardableResult
+    func submit(message: String, to entryID: String) -> Bool {
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, activeTasks[entryID] == nil else { return }
+        guard !text.isEmpty, activeTasks[entryID] == nil,
+              let entry = entries.first(where: { $0.id == entryID }), !entry.isArchived else { return false }
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.performSend(message: text, entryID: entryID)
         }
         activeTasks[entryID] = task
         runningSessionIDs.insert(entryID)
+        return true
+    }
+
+    func rename(entryID: String, title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        mutateEntry(entryID) { $0.title = trimmed }
+    }
+
+    func togglePin(entryID: String) {
+        mutateEntry(entryID) { $0.pinnedAt = $0.isPinned ? nil : Date() }
+    }
+
+    func setArchived(_ archived: Bool, entryID: String) {
+        guard !runningSessionIDs.contains(entryID) else {
+            alertMessage = "请先停止当前任务，再归档。"
+            return
+        }
+        mutateEntry(entryID) { $0.archivedAt = archived ? Date() : nil }
+    }
+
+    func saveDraft(_ text: String, entryID: String) {
+        guard entries.first(where: { $0.id == entryID })?.draft != text else { return }
+        mutateEntry(entryID) { $0.draft = text }
+    }
+
+    func saveInstructions(_ text: String, entryID: String) {
+        mutateEntry(entryID) { $0.instructions = text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    private func mutateEntry(_ id: String, change: (inout WorkspaceEntry) -> Void) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        var updated = entries
+        change(&updated[index])
+        do {
+            try catalogStore?.save(updated)
+            entries = updated
+        } catch {
+            alertMessage = "无法保存更改：\(error.localizedDescription)"
+        }
+    }
+
+    func refreshFiles(entryID: String) async {
+        guard let entry = entries.first(where: { $0.id == entryID }) else { return }
+        do { filesBySession[entryID] = try await localFilesystem?.files(for: entry.sessionID) ?? [] }
+        catch { alertMessage = "无法刷新文件：\(error.localizedDescription)" }
+    }
+
+    func previewFile(entryID: String, relativePath: String) async throws -> LocalWorkspaceFilesystem.TextPreview {
+        guard let entry = entries.first(where: { $0.id == entryID }), entry.kind == .project,
+              let localFilesystem else { throw RuntimeError.capabilityUnavailable(name: "file-preview") }
+        return try await localFilesystem.preview(
+            try GuestPath(space: .sessionWorkspace(entry.sessionID), relativePath: relativePath)
+        )
+    }
+
+    func messagePreview(for entryID: String) -> String {
+        for item in (projections[entryID]?.items ?? []).reversed() {
+            switch item {
+            case let .assistantMessage(message): return String(message.text.value.prefix(100))
+            case let .userMessage(message): return String(message.text.value.prefix(100))
+            default: continue
+            }
+        }
+        return "开始新的对话"
+    }
+
+    func matchesSearch(_ query: String, entry: WorkspaceEntry) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty || entry.title.localizedCaseInsensitiveContains(query) { return true }
+        return (projections[entry.id]?.items ?? []).contains { item in
+            switch item {
+            case let .userMessage(message): message.text.value.localizedCaseInsensitiveContains(query)
+            case let .assistantMessage(message): message.text.value.localizedCaseInsensitiveContains(query)
+            default: false
+            }
+        }
     }
 
     func stop(entryID: String) {
@@ -206,23 +288,30 @@ final class AppEnvironment {
         return try? GuestPath(space: .sessionWorkspace(entry.sessionID))
     }
 
-    func updateProvider(settings: ProviderSettings, apiKey: String?) {
-        providerSettings = settings
-        providerStore.save(settings)
+    @discardableResult
+    func updateProvider(settings: ProviderSettings, apiKey: String?) -> Bool {
+        guard settings.validationMessage == nil else {
+            alertMessage = settings.validationMessage
+            return false
+        }
         do {
             if let slot = settings.kind.secretSlot,
                let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines),
                !key.isEmpty {
                 try secretStore.store(SecretValue(slot: slot, value: key))
             }
+            providerSettings = settings
+            providerStore.save(settings)
             refreshSecretStatus()
+            return true
         } catch {
             alertMessage = error.localizedDescription
+            return false
         }
     }
 
-    func removeProviderSecret() {
-        guard let slot = providerSettings.kind.secretSlot else { return }
+    func removeProviderSecret(kind: ProviderSettings.Kind) {
+        guard let slot = kind.secretSlot else { return }
         do {
             try secretStore.remove(slot)
             refreshSecretStatus()
@@ -254,6 +343,7 @@ final class AppEnvironment {
             activeTasks[entryID] = nil
             runningSessionIDs.remove(entryID)
             streamingTextBySession[entryID] = nil
+            streamingRequestIDs[entryID] = nil
         }
         guard let entry = entries.first(where: { $0.id == entryID }) else { return }
         let journal = makeJournal(runID: entry.runID)
@@ -274,10 +364,19 @@ final class AppEnvironment {
                 for await signal in signals {
                     guard let self else { return }
                     switch signal {
-                    case let .textDelta(_, delta):
-                        self.streamingTextBySession[entryID, default: ""] += delta
+                    case let .textDelta(requestID, delta):
+                        if self.streamingRequestIDs[entryID] != requestID {
+                            self.streamingTextBySession[entryID] = ""
+                            self.streamingRequestIDs[entryID] = requestID
+                        }
+                        if self.projections[entryID]?.items.contains(where: {
+                            if case let .assistantMessage(message) = $0 { return message.requestID == requestID }
+                            return false
+                        }) != true {
+                            self.streamingTextBySession[entryID, default: ""] += delta
+                        }
                     case let .finished(_, error):
-                        if let error { self.alertMessage = "模型响应失败：\(error.localizedDescription)" }
+                        if let error, !(error is CancellationError), !Task.isCancelled { self.alertMessage = "模型响应失败：\(error.localizedDescription)" }
                     }
                 }
             }
@@ -313,39 +412,73 @@ final class AppEnvironment {
                 journal: journal,
                 gate: gate,
                 context: context,
-                systemPrompt: systemPrompt(for: entry.kind),
+                systemPrompt: systemPrompt(for: entry.kind) + (
+                    entry.instructions?.isEmpty == false ? "\n\n用户为本会话设置的指令：\n" + (entry.instructions ?? "") : ""
+                ),
                 registry: registry
             )
             _ = try await loop.run(userMessage: message, priorMessages: priorMessages)
         } catch is CancellationError {
             _ = try? await journal.append(.runPaused(reason: "用户已停止本轮"))
         } catch {
-            _ = try? await journal.append(.runFailed(reason: error.localizedDescription))
-            alertMessage = "发送失败：\(error.localizedDescription)"
+            if Task.isCancelled {
+                _ = try? await journal.append(.runPaused(reason: "用户已停止本轮"))
+            } else {
+                _ = try? await journal.append(.runFailed(reason: error.localizedDescription))
+                alertMessage = "发送失败：\(error.localizedDescription)"
+            }
         }
 
         await refresh(entry)
         updateEntryAfterConversation(entryID: entryID)
     }
 
+    func testProvider(settings: ProviderSettings, apiKey: String) async throws -> String {
+        let base = try configuredProvider(settings: settings, apiKey: apiKey)
+        var response = ""
+        var didComplete = false
+        for try await event in base.send(ModelRequest(
+            requestID: UUID().uuidString,
+            messages: [ModelMessage(role: .user, text: "请只回复：连接成功")],
+            tools: [], systemPrompt: "这是一次连接测试，请简短回答。"
+        )) {
+            try Task.checkCancellation()
+            switch event {
+            case let .textDelta(delta): response += delta
+            case .completed: didComplete = true
+            default: break
+            }
+        }
+        guard didComplete, !response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ProviderProbeError.emptyResponse
+        }
+        return String(response.prefix(160))
+    }
+
+    func hasSecret(for kind: ProviderSettings.Kind) -> Bool {
+        guard let slot = kind.secretSlot else { return false }
+        return (try? secretStore.contains(slot)) ?? false
+    }
+
+    private func configuredProvider(settings: ProviderSettings, apiKey: String? = nil) throws -> any ModelProvider {
+        let suppliedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolver: @Sendable () throws -> String? = { [secretStore] in
+            if let suppliedKey, !suppliedKey.isEmpty { return suppliedKey }
+            guard let slot = settings.kind.secretSlot else { return nil }
+            return try secretStore.load(slot)?.reveal()
+        }
+        switch settings.kind {
+        case .anthropic: return try AnthropicProvider(settings: settings, apiKey: resolver)
+        case .openAICompatible: return try OpenAICompatibleProvider(settings: settings, apiKey: resolver)
+        case .offlineFake:
+            return OfflineFakeProvider(turns: [.text("离线示例 Provider 已收到消息。配置在线模型后可获得真实回答。")])
+        }
+    }
+
     private func makeProvider(
         signalSink: AsyncStream<StreamObservingProvider.Signal>.Continuation
     ) throws -> any ModelProvider {
-        let base: any ModelProvider
-        switch providerSettings.kind {
-        case .anthropic:
-            base = try AnthropicProvider(settings: providerSettings) { [secretStore] in
-                try secretStore.load(.anthropicAPIKey)?.reveal()
-            }
-        case .openAICompatible:
-            base = try OpenAICompatibleProvider(settings: providerSettings) { [secretStore] in
-                try secretStore.load(.openAIAPIKey)?.reveal()
-            }
-        case .offlineFake:
-            base = OfflineFakeProvider(turns: [
-                .text("离线示例 Provider 已收到消息。配置在线模型后可获得真实回答。")
-            ])
-        }
+        let base = try configuredProvider(settings: providerSettings)
         return StreamObservingProvider(wrapping: base, sink: signalSink)
     }
 
@@ -395,6 +528,13 @@ final class AppEnvironment {
         let all = (try? await events.events(forRun: entry.runID, after: nil, limit: .max)) ?? []
         projections[entry.id] = await ConversationProjectionBuilder(artifacts: artifacts)
             .build(from: all, runID: entry.runID)
+        if let requestID = streamingRequestIDs[entry.id],
+           projections[entry.id]?.items.contains(where: {
+               if case let .assistantMessage(message) = $0 { return message.requestID == requestID }
+               return false
+           }) == true {
+            streamingTextBySession[entry.id] = nil
+        }
         if let localFilesystem {
             filesBySession[entry.id] = (try? await localFilesystem.files(for: entry.sessionID)) ?? []
         }
@@ -423,4 +563,9 @@ final class AppEnvironment {
             alertMessage = error.localizedDescription
         }
     }
+}
+
+private enum ProviderProbeError: LocalizedError {
+    case emptyResponse
+    var errorDescription: String? { "服务已返回，但没有完整的文本回答。请检查模型与输出 token 配置。" }
 }

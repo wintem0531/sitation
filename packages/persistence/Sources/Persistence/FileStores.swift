@@ -149,7 +149,7 @@ private extension JSONEncoder {
 private extension JSONDecoder {
     static var sitation: JSONDecoder {
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .deferredToDate
+        decoder.dateDecodingStrategy = CompatibleDateDecoding.strategy
         return decoder
     }
 }

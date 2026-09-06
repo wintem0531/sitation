@@ -13,6 +13,39 @@ public actor LocalWorkspaceFilesystem: FilesystemPort {
         public var id: String { relativePath }
     }
 
+    public struct TextPreview: Sendable {
+        public let text: String?
+        public let isTruncated: Bool
+        public let byteCount: Int
+    }
+
+    /// Local inspection does not create artifacts or model events. Read at most 256 KiB.
+    public func preview(_ path: GuestPath, byteLimit: Int = 262_144) throws -> TextPreview {
+        let url = try hostURL(for: path)
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true else { throw LocalWorkspaceError.missing(path) }
+        let limit = max(1, min(byteLimit, 262_144))
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var data = try handle.read(upToCount: limit + 1) ?? Data()
+        let truncated = data.count > limit
+        if truncated { data = data.prefix(limit) }
+        var text: String?
+        if !data.contains(0) {
+            text = String(data: data, encoding: .utf8)
+            // A bounded read may end inside a UTF-8 scalar, but an invalid full file stays binary.
+            if truncated, text == nil {
+                for count in 1...min(3, data.count) {
+                    if let candidate = String(data: data.dropLast(count), encoding: .utf8) {
+                        text = candidate
+                        break
+                    }
+                }
+            }
+        }
+        return TextPreview(text: text, isTruncated: truncated, byteCount: values.fileSize ?? data.count)
+    }
+
     private let rootURL: URL
     private let artifacts: any ArtifactStore
 
@@ -144,8 +177,13 @@ public actor LocalWorkspaceFilesystem: FilesystemPort {
             throw RuntimeError.capabilityUnavailable(name: "external-mount")
         }
         let candidate = path.relativePath.isEmpty ? base : base.appendingPathComponent(path.relativePath)
-        let standardizedBase = base.standardizedFileURL.path
-        let standardizedCandidate = candidate.standardizedFileURL.path
+        // Resolve symlinks in both existing files and parent directories before applying the boundary.
+        let standardizedBase = base.resolvingSymlinksInPath().standardizedFileURL.path
+        let standardizedCandidate = candidate.resolvingSymlinksInPath().standardizedFileURL.path
+        let normalizedRoot = rootURL.resolvingSymlinksInPath().standardizedFileURL.path
+        guard standardizedBase.hasPrefix(normalizedRoot + "/") else {
+            throw LocalWorkspaceError.pathEscapesWorkspace(path)
+        }
         guard standardizedCandidate == standardizedBase || standardizedCandidate.hasPrefix(standardizedBase + "/") else {
             throw LocalWorkspaceError.pathEscapesWorkspace(path)
         }

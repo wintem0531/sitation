@@ -22,6 +22,7 @@ public enum CornerRadius {
 
 /// 语义色。使用 system 色以自动适配深浅色与增强对比度设置。
 public enum SemanticColor {
+    public static let brand = Color.indigo
     public static let primaryText = Color.primary
     public static let secondaryText = Color.secondary
     public static let separator = Color.gray.opacity(0.24)
@@ -38,5 +39,5 @@ public enum Typography {
     public static let messageBody = Font.system(size: 14)
     /// 终端与日志使用等宽，且不随正文字号缩放规则改变对齐。
     public static let terminalOutput = Font.system(size: 11, design: .monospaced)
-    public static let metadata = Font.system(size: 10)
+    public static let metadata = Font.system(size: 12)
 }

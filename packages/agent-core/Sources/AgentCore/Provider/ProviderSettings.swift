@@ -75,6 +75,24 @@ public struct ProviderSettings: Hashable, Sendable, Codable {
         }
     }
 
+    /// Validate before saving or probing so a typo cannot silently select another endpoint.
+    public var validationMessage: String? {
+        guard kind != .offlineFake else { return nil }
+        guard !modelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "请填写模型 ID。" }
+        let value = baseURLText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !value.isEmpty {
+            guard let url = URL(string: value), let scheme = url.scheme?.lowercased(),
+                  ["http", "https"].contains(scheme), let host = url.host, !host.isEmpty,
+                  url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else {
+                return "请输入完整的 HTTP 或 HTTPS 地址，不包含密钥、查询参数或片段。"
+            }
+        }
+        guard maxOutputTokens > 0, contextWindowTokens > maxOutputTokens else {
+            return "输出 tokens 须大于 0，且小于上下文 tokens。"
+        }
+        return nil
+    }
+
     /// 解析后的端点。非法输入回落到默认值而不是抛错：一个打错的 URL 不该让整个
     /// 设置界面无法保存，它的后果应当在发请求时以明确的网络错误呈现。
     public var resolvedBaseURL: URL? {

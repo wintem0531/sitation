@@ -33,6 +33,10 @@ Agent loop 骨架已落地（`packages/agent-core/`，设计见 `docs/adr/0002-a
 
 界面已推进到「聊天 / 项目」双入口 + 项目三栏布局（`RootView.swift`），但**它是 Presentation 层基线，不是接好的功能**：项目、消息、执行步骤全部来自视图内的 `ProjectPreview` / `ChatPreview` 预览常量，详情栏的文件变更、运行环境、同步三块是显式标注状态的 `PlaceholderSection`。这些占位文案刻意不伪装成可用功能，替换数据源时不要保留占位而只改文案。验收记录见 `design-qa.md`（引用的截图在未入库的 `docs/design-qa/`）。
 
+UI 技术方向已由 `docs/adr/0004-apple-ui-stack-and-design-system.md` 决定：**SwiftUI 是 Apple 客户端主体，Sitation Design System 和 Agent 专用组件负责定制视觉，AppKit/UIKit 只作为经过验证的局部能力适配器。** 不因默认 `List`、`Form` 或系统按钮显得朴素而迁移 Electron、Tauri、Flutter 或 Compose。终端、长日志、富文本/代码编辑、特殊窗口和输入行为确有 SwiftUI 能力或性能缺口时，才通过 representable/hosting 边界嵌入原生视图；适配器仍只消费 projection 和 capability，不得直接读取 runtime 实现细节。
+
+最终视觉方向尚未确认。大规模改造 `RootView` 或扩展完整 Design System 前，先以“项目会话 + 工具执行 + 文件修改 + Inspector”为代表页面完成高保真评审；用户确认后再实施。共享的是 Agent 语义、Presentation Model、token 和组件，不是三端像素：macOS 保留三栏与桌面交互，iPad 按空间折叠侧栏/Inspector，iPhone 使用紧凑逐层导航。宽窄分流依据尺寸与能力，不用平台名代替布局判断。
+
 `RuntimeStatusView.swift` 是上一版界面的遗留，当前无任何视图引用。它示范了「只经 capability 与 `RuntimeInfo` 读取运行时状态」的正确形状，接运行环境面板时应回收这段逻辑，而不是另写一份。
 
 SPM 会对 `tests/` 下的非默认测试布局发出 `Source files for target ... should be located under 'Tests/...'` 警告。`Package.swift` 已显式声明 `path:`，该警告是无害噪音，不要为消除它而改动目录结构。
@@ -75,7 +79,7 @@ Sitation 是一个**离线优先、设备自治、以本地 Linux 为统一工�
 
 ## 语言与技术选型
 
-首版 Apple 客户端：SwiftUI（macOS/iOS 共享 App shell、设计系统、Presentation Model 与大部分 View）+ Swift concurrency + SQLite（本地权威数据）+ 版本化 JSON/CBOR/Protobuf 契约。
+首版 Apple 客户端：SwiftUI（页面组合和跨端组件主体）+ Sitation Design System + AppKit/UIKit 局部适配 + Swift concurrency + SQLite（本地权威数据）+ 版本化 JSON/CBOR/Protobuf 契约。macOS/iOS/iPadOS 共享 Agent 语义、Presentation Model、设计令牌和大部分组件，不强求共享页面像素。
 
 **不要在第一阶段先写一个庞大的跨语言 core。** 先用 schema 和行为测试冻结协议，再决定哪些稳定模块值得迁移到 Rust。Linux 桌面不支持 SwiftUI，若进入范围应先以 headless daemon/CLI 交付。
 
