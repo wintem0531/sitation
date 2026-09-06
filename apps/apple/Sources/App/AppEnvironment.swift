@@ -12,6 +12,7 @@ import SitationFoundation
 @Observable
 @MainActor
 final class AppEnvironment {
+    let replayLab: ReplayLabModel
     enum BootState: Sendable {
         case notBooted
         case booting
@@ -57,6 +58,7 @@ final class AppEnvironment {
     )
 
     private init(rootURL: URL) throws {
+        self.replayLab = ReplayLabModel(rootURL: rootURL.appendingPathComponent("replay-lab"))
         let artifacts = try FileArtifactStore(rootURL: rootURL.appendingPathComponent("objects", isDirectory: true))
         let events = try FileEventStore(fileURL: rootURL.appendingPathComponent("events.json"))
         let filesystem = try LocalWorkspaceFilesystem(
@@ -90,6 +92,7 @@ final class AppEnvironment {
     }
 
     private init(ephemeralWarning: String) {
+        self.replayLab = ReplayLabModel(rootURL: nil)
         let artifacts = EphemeralArtifactStore()
         let events = EphemeralEventStore()
         let filesystem = InMemoryFilesystem()

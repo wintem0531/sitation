@@ -14,7 +14,16 @@ struct SitationApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            Group {
+                #if os(iOS)
+                TabView {
+                    ReplayLabView().tabItem { Label("重放实验", systemImage: "arrow.clockwise") }
+                    RootView().tabItem { Label("工作区", systemImage: "square.stack") }
+                }
+                #else
+                RootView()
+                #endif
+            }
                 .environment(environment)
                 .tint(SemanticColor.brand)
                 #if os(macOS)

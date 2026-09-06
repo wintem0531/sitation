@@ -82,6 +82,20 @@ targets:
           UIInterfaceOrientationLandscapeLeft
           UIInterfaceOrientationLandscapeRight
 
+  SitationIOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: SitationIOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.sitation.Sitation.UITests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6"
+        SWIFT_STRICT_CONCURRENCY: complete
+
 schemes:
   Sitation (macOS):
     build:
@@ -95,3 +109,6 @@ schemes:
         SitationIOS: all
     run:
       config: Debug
+    test:
+      targets:
+        - SitationIOSUITests

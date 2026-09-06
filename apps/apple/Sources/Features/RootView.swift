@@ -11,6 +11,7 @@ struct RootView: View {
     @State private var showsArchived = false
     @State private var showsCreateSheet = false
     @State private var showsSettings = false
+    @State private var showsReplayLab = false
     @State private var showsInspector = true
     @State private var showsCompactInspector = false
     @State private var entryToRename: WorkspaceEntry?
@@ -54,6 +55,7 @@ struct RootView: View {
                 }
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
+                        Button { showsReplayLab = true } label: { Label("重放实验", systemImage: "arrow.clockwise") }
                         if selectedEntry?.kind == .project {
                             Button {
                                 if geometry.size.width >= 860 { showsInspector.toggle() }
@@ -92,6 +94,12 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: $showsSettings) { ProviderSettingsView() }
+        .sheet(isPresented: $showsReplayLab) {
+            VStack(spacing: 0) {
+                HStack { Spacer(); Button("完成") { showsReplayLab = false } }.padding()
+                ReplayLabView()
+            }.frame(minWidth: 300, minHeight: 520)
+        }
         .sheet(isPresented: $showsCompactInspector) {
             NavigationStack {
                 if let entry = selectedEntry {
